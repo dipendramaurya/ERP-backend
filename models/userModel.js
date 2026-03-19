@@ -33,7 +33,7 @@ const userSchema = new mongoose.Schema(
     },
   },
   {
-    timestamps: true, // createdAt & updatedAt automatically ban jayenge
+    timestamps: true, 
   }
 );
 
