@@ -55,7 +55,7 @@ export const getTopFiveSources = async (req, res) => {
 export const getAllStudentsWithSource = async (req, res) => {
   try {
     const data = await StudentSourceAttribution.find()
-      .populate("student_id", "name email mobile") 
+      .populate("student_id", "full_name email father_mobile_number mother_mobile_number") 
       .sort({ createdAt: -1 });
     res.status(200).json({ success: true, data });
   } catch (error) {

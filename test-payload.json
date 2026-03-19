@@ -1,0 +1,40 @@
+{
+  "studentName": "Rahul Kumar Sharma",
+  "email": "rahul.kumar@example.com",
+  "phone": "9876543210",
+  "course": "BCA",
+  "fatherName": "Rajesh Kumar Sharma",
+  "motherName": "Sunita Sharma",
+  "fatherNumber": "9876543211",
+  "motherNumber": "9876543212",
+  "gender": "Male",
+  "state": "Delhi",
+  "city": "New Delhi",
+  "primarySource": "Walk-in",
+  "secondarySource": "Website",
+  "dob": "2000-05-15",
+  "session": "2025-2026",
+  "totalCourseFees": 50000,
+  "collegeFees": 25000,
+  "universityFees": 15000,
+  "installments": [
+    {
+      "title": "First Installment",
+      "dueDate": "2025-06-01",
+      "amount": 30000,
+      "graceDate": "2025-06-15"
+    },
+    {
+      "title": "Second Installment", 
+      "dueDate": "2025-12-01",
+      "amount": 30000,
+      "graceDate": "2025-12-15"
+    },
+    {
+      "title": "Third Installment",
+      "dueDate": "2026-03-01", 
+      "amount": 30000,
+      "graceDate": "2026-03-15"
+    }
+  ]
+}

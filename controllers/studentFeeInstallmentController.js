@@ -39,8 +39,8 @@ export const createInstallments = async (req, res) => {
 export const getInstallments = async (req, res) => {
   try {
     const data = await StudentFeeInstallment.find()
-      .populate("student_id")
-      .populate("fee_structure_id");
+      .populate("student_id", "full_name email admission_no session")
+      .populate("fee_structure_id", "course_fee admission_fee tuition_fee exam_fee hostel_fee transport_fee other_fee gross_total scholarship_amount concession_amount net_total status");
 
     // Optional audit log
     try {
@@ -73,8 +73,8 @@ export const getInstallments = async (req, res) => {
 export const getInstallmentById = async (req, res) => {
   try {
     const data = await StudentFeeInstallment.findById(req.params.id)
-      .populate("student_id")
-      .populate("fee_structure_id");
+      .populate("student_id", "full_name email admission_no session")
+      .populate("fee_structure_id", "course_fee admission_fee tuition_fee exam_fee hostel_fee transport_fee other_fee gross_total scholarship_amount concession_amount net_total status");
 
     if (!data) {
       return res.status(404).json({
