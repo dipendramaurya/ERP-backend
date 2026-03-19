@@ -31,7 +31,7 @@ const studentSchema = new mongoose.Schema(
 
     father_mobile_number: {
       type: String,
-        match: [/^[0-9]{10}$/, "Please enter a valid 10-digit mobile number"]
+      match: [/^[0-9]{10}$/, "Please enter a valid 10-digit mobile number"]
     },
 
     mother_name: {
@@ -45,8 +45,8 @@ const studentSchema = new mongoose.Schema(
 
     email: {
       type: String,
-        unique: true,
-        lowercase: true,
+      unique: true,
+      lowercase: true,
     },
 
     dob: {
@@ -82,12 +82,21 @@ const studentSchema = new mongoose.Schema(
     admission_date: {
       type: Date
     },
-
-    // Nayi field yahan add kar di hai
+    
     session: {
       type: String,
-      default: "2025-2026" // Aap apna default session yahan set kar sakte hain
+      default: "2025-2026" ,
     },
+    currentSem: {
+      type: Number,
+      default: 1
+    },
+
+    currentYear: {
+      type: Number,
+      default: 1
+    },
+    // ----------------------------------------------
 
     admission_status: {
       type: String,

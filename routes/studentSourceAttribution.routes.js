@@ -29,8 +29,7 @@ router.get('/conflicts/difference', getSourceDifference);
 // 2. Get the total count of students with source conflicts
 router.get('/conflicts/count', getConflictCount);
 
-// 3. Generate detailed conflict report based on filter criteria
-// Changed from GET to POST to support complex filtering in the request body
+// Save final primary source after conflict resolution
 router.post('/conflicts/attribution', getConflictAttribution);
 
 export default router;

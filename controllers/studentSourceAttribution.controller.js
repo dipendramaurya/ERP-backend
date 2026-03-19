@@ -55,7 +55,8 @@ export const getTopFiveSources = async (req, res) => {
 export const getAllStudentsWithSource = async (req, res) => {
   try {
     const data = await StudentSourceAttribution.find()
-      .populate("student_id", "name email mobile") 
+      // FIX: Changed 'name' to 'full_name' to match your Student Schema
+      .populate("student_id", "full_name email mobile admission_no") 
       .sort({ createdAt: -1 });
     res.status(200).json({ success: true, data });
   } catch (error) {
@@ -68,7 +69,8 @@ export const getStudentsBySource = async (req, res) => {
   try {
     const { sourceName } = req.params;
     const students = await StudentSourceAttribution.find({ primary_source: sourceName })
-      .populate("student_id");
+      // FIX: Added specific fields for consistency
+      .populate("student_id", "full_name email mobile admission_no");
     res.status(200).json({ success: true, data: students });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -77,15 +79,18 @@ export const getStudentsBySource = async (req, res) => {
 
 // --- Conflict Controllers ---
 
-// 7. Identify mismatches between Primary and Secondary sources
+// 7. Get students with source conflicts (For Resolve Table)
 export const getSourceDifference = async (req, res) => {
   try {
     const mismatches = await StudentSourceAttribution.find({
+      is_locked: false, 
       $and: [
         { secondary_source: { $exists: true, $ne: null } },
         { $expr: { $ne: ["$primary_source", "$secondary_source"] } }
       ]
-    }).populate("student_id");
+    })
+    // FIX: Added explicit populate for full_name
+    .populate("student_id", "full_name email admission_no");
     
     res.status(200).json({ success: true, data: mismatches });
   } catch (error) {
@@ -93,10 +98,11 @@ export const getSourceDifference = async (req, res) => {
   }
 };
 
-// 8. Get the total count of students with source conflicts
+// 8. Get total conflict count
 export const getConflictCount = async (req, res) => {
   try {
     const count = await StudentSourceAttribution.countDocuments({
+      is_locked: false,
       $and: [
         { secondary_source: { $exists: true, $ne: null } },
         { $expr: { $ne: ["$primary_source", "$secondary_source"] } }
@@ -109,53 +115,40 @@ export const getConflictCount = async (req, res) => {
 };
 
 /**
- * 9. Detailed report on lead shifts (Attribution Conflict Report)
- * Updated to POST to support body filters like date range.
+ * 9. Conflict Resolution (POST Logic)
  */
 export const getConflictAttribution = async (req, res) => {
   try {
-    const { startDate, endDate } = req.body;
+    const { 
+      attributionId, 
+      final_primary_source, 
+      final_secondary_source, 
+      evidence_note 
+    } = req.body;
 
-    // Filter build kar rahe hain date ke liye agar provide ki gayi ho
-    let dateFilter = {};
-    if (startDate && endDate) {
-      dateFilter = {
-        createdAt: {
-          $gte: new Date(startDate),
-          $lte: new Date(endDate)
-        }
-      };
+    const updatedRecord = await StudentSourceAttribution.findByIdAndUpdate(
+      attributionId,
+      {
+        final_primary_source,
+        final_secondary_source,
+        evidence_note,
+        attribution_status: "finalized",
+        is_locked: true, 
+        locked_at: new Date(),
+        finalized_by: req.user?._id, // Added optional chaining for safety
+        finalized_at: new Date()
+      },
+      { new: true }
+    ).populate("student_id", "full_name admission_no"); // Populating so frontend gets fresh data
+
+    if (!updatedRecord) {
+      return res.status(404).json({ success: false, message: "Attribution record not found" });
     }
-
-    const report = await StudentSourceAttribution.aggregate([
-      { 
-        $match: { 
-          ...dateFilter,
-          $expr: { $ne: ["$primary_source", "$secondary_source"] },
-          secondary_source: { $ne: null }
-        } 
-      },
-      {
-        $group: {
-          _id: { from: "$primary_source", to: "$secondary_source" },
-          total_students: { $sum: 1 }
-        }
-      },
-      {
-        $project: {
-          _id: 0,
-          original_source: "$_id.from",
-          conversion_source: "$_id.to",
-          student_count: "$total_students"
-        }
-      },
-      { $sort: { student_count: -1 } }
-    ]);
 
     res.status(200).json({ 
       success: true, 
-      filters_applied: { startDate, endDate },
-      data: report 
+      message: "Conflict resolved and source locked successfully",
+      data: updatedRecord 
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
