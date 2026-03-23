@@ -16,6 +16,8 @@ import auditLogRoutes from "./routes/auditLogRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import accessPermissionRoutes from "./routes/accessPermissionRoutes.js";
 import admissionRoutes from "./routes/admissionRoutes.js";
+import approvalRoutes from "./routes/approvalRoutes.js";
+
 
 
 // =================================
@@ -85,6 +87,7 @@ app.use("/api/student-attribution", attributionRoutes);
 app.use("/api/fee-receipts", feeReceiptRoutes);
 app.use("/api/courses", courseRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
+app.use("/api/approvals", approvalRoutes);
 
 
 // =================================
