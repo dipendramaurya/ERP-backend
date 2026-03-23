@@ -8,7 +8,8 @@ import { createAuditLog } from "../services/auditLogService.js";
 // REGISTER USER
 export const registerUser = async (req, res) => {
   try {
-    const { email, password, phoneNumber, role } = req.body;
+    // 1. Added 'name' to req.body destructuring
+    const { name, email, password, phoneNumber, role } = req.body;
 
     // Check if user already exists
     const userExists = await User.findOne({ email });
@@ -22,7 +23,9 @@ export const registerUser = async (req, res) => {
     // Hash password before saving
     const hashedPassword = await bcrypt.hash(password, 10);
 
+    // 2. Pass 'name' to the User.create method
     const user = await User.create({
+      name,
       email,
       password: hashedPassword,
       phoneNumber,
@@ -33,7 +36,7 @@ export const registerUser = async (req, res) => {
     try {
       await createAuditLog({
         userId: user._id,
-        userName: user.email,
+        userName: user.name, // 3. Changed from user.email to user.name
         moduleName: "Auth",
         actionPerformed: "User registered",
         ipAddress: req.ip,
@@ -45,7 +48,12 @@ export const registerUser = async (req, res) => {
     res.status(201).json({
       success: true,
       message: "User registered successfully",
-      data: user,
+      data: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role
+      },
     });
   } catch (error) {
     res.status(500).json({
@@ -90,7 +98,7 @@ export const loginUser = async (req, res) => {
     try {
       await createAuditLog({
         userId: user._id,
-        userName: user.email,
+        userName: user.name, // 4. Changed from user.email to user.name
         moduleName: "Auth",
         actionPerformed: "OTP sent to user for login",
         ipAddress: req.ip,
@@ -99,11 +107,10 @@ export const loginUser = async (req, res) => {
       console.error("Audit log failed for OTP send:", err.message);
     }
 
-    // Success response with flag to trigger frontend OTP screen
     res.status(200).json({
       success: true,
       message: "OTP sent to WhatsApp",
-      requiresOTP: true, // CRITICAL: Frontend depends on this flag
+      requiresOTP: true,
     });
   } catch (error) {
     res.status(500).json({
@@ -118,7 +125,6 @@ export const verifyOTP = async (req, res) => {
   try {
     const { email, otp } = req.body;
 
-    // Validate OTP against database record
     const user = await User.findOne({ email });
     if (!user || user.otp !== otp) {
       return res.status(400).json({
@@ -127,13 +133,12 @@ export const verifyOTP = async (req, res) => {
       });
     }
 
-    // Clear OTP after successful verification
     user.otp = null;
     await user.save();
 
-    // Generate JWT Token
+    // 5. Added 'name' and 'role' to JWT payload for better client-side access
     const token = jwt.sign(
-      { id: user._id, role: user.role },
+      { id: user._id, name: user.name, role: user.role },
       process.env.JWT_SECRET,
       { expiresIn: "1d" }
     );
@@ -142,7 +147,7 @@ export const verifyOTP = async (req, res) => {
     try {
       await createAuditLog({
         userId: user._id,
-        userName: user.email,
+        userName: user.name, // 6. Changed from user.email to user.name
         moduleName: "Auth",
         actionPerformed: "User logged in via OTP",
         ipAddress: req.ip,
@@ -157,6 +162,7 @@ export const verifyOTP = async (req, res) => {
       token,
       user: {
         id: user._id,
+        name: user.name,
         email: user.email,
         role: user.role,
       },
@@ -182,19 +188,17 @@ export const resendOTP = async (req, res) => {
       });
     }
 
-    // Generate New 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     user.otp = otp;
     await user.save();
 
-    // Send via WhatsApp
     await sendWhatsAppOTP(user.phoneNumber, otp);
 
     // AUDIT LOG: Log resend request
     try {
       await createAuditLog({
         userId: user._id,
-        userName: user.email,
+        userName: user.name, // 7. Changed from user.email to user.name
         moduleName: "Auth",
         actionPerformed: "OTP resent to user",
         ipAddress: req.ip,
@@ -206,7 +210,7 @@ export const resendOTP = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "A new OTP has been sent to your WhatsApp",
-      requiresOTP: true, // Keep consistent with login response
+      requiresOTP: true,
     });
   } catch (error) {
     res.status(500).json({
