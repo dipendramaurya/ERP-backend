@@ -2,6 +2,7 @@ import Student from "../models/studentModel.js";
 import StudentFeeStructure from "../models/studentFeeStructureModel.js";
 import StudentFeeInstallment from "../models/studentFeeInstallmentModel.js";
 import StudentSourceAttribution from "../models/studentSourceAttributionModel.js";
+import PendingPayment from "../models/pendingPaymentModel.js";
 import Course from "../models/courseModel.js";
 import { createAuditLog } from "../services/auditLogService.js";
 
@@ -24,6 +25,7 @@ export const createStudentAdmission = async (req, res) => {
       secondarySource,
       dob,
       session,
+      isHostelTaken,
       
       // Fee Structure
       totalCourseFees,
@@ -86,6 +88,7 @@ export const createStudentAdmission = async (req, res) => {
       course_id: courseDoc._id,
       admission_date: new Date(),
       session: session || "2025-2026",
+      isHostelTaken: isHostelTaken || false,
       admission_status: "confirmed",
       status: "A",
       crm_converted_at: new Date(),
@@ -144,6 +147,84 @@ export const createStudentAdmission = async (req, res) => {
     } catch (installmentError) {
       console.error("Error saving installments:", installmentError);
       throw installmentError;
+    }
+
+    // Helper function to get installment number
+    const getInstallmentNumber = (index) => {
+      const numbers = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th"];
+      return numbers[index] || `${index + 1}th`;
+    };
+
+    // Create Pending Payments
+    const pendingPayments = [];
+    
+    // 1. Installment-wise pending payments
+    installments.forEach((installment, index) => {
+      pendingPayments.push({
+        student_id: savedStudent._id,
+        due_amount: installment.amount,
+        due_date: new Date(installment.dueDate),
+        status: "pending",
+        paymentType: "installment",
+        title: `${getInstallmentNumber(index)} Semester Installment`,
+        created_by: req.user?._id
+      });
+    });
+
+    // 2. Hostel fees (if isHostelTaken is true)
+    if (isHostelTaken) {
+      const hostelFeePerInstallment = 25000;
+      installments.forEach((installment, index) => {
+        pendingPayments.push({
+          student_id: savedStudent._id,
+          due_amount: hostelFeePerInstallment,
+          due_date: new Date(installment.dueDate),
+          status: "pending",
+          paymentType: "hostel",
+          title: `${getInstallmentNumber(index)} Semester Hostel`,
+          created_by: req.user?._id
+        });
+      });
+    }
+
+    // 3. One-time uniform fees (due date same as 1st installment)
+    pendingPayments.push({
+      student_id: savedStudent._id,
+      due_amount: 6600,
+      due_date: new Date(installments[0].dueDate),
+      status: "pending",
+      paymentType: "uniform",
+      title: "Uniform Fees",
+      created_by: req.user?._id
+    });
+
+    // 4. Library fees (every 2 installments)
+    const libraryFeeAmount = 2000; // Fixed library fee amount
+    const numberOfInstallments = installments.length;
+    const libraryFeeCount = Math.ceil(numberOfInstallments / 2);
+    
+    for (let i = 0; i < libraryFeeCount; i++) {
+      const installmentIndex = i * 2; // 0, 2, 4, etc.
+      if (installmentIndex < installments.length) {
+        pendingPayments.push({
+          student_id: savedStudent._id,
+          due_amount: libraryFeeAmount,
+          due_date: new Date(installments[installmentIndex].dueDate),
+          status: "pending",
+          paymentType: "library",
+          title: `${getInstallmentNumber(i)} Year Library`,
+          created_by: req.user?._id
+        });
+      }
+    }
+
+    // Save all pending payments
+    try {
+      const savedPendingPayments = await PendingPayment.insertMany(pendingPayments);
+      console.log("Pending payments created:", savedPendingPayments.length, "entries");
+    } catch (pendingPaymentError) {
+      console.error("Error creating pending payments:", pendingPaymentError);
+      // Don't throw error, continue with admission process
     }
 
     // Create Source Attribution

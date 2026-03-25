@@ -98,6 +98,11 @@ const studentSchema = new mongoose.Schema(
     },
     // ----------------------------------------------
 
+    isHostelTaken: {
+      type: Boolean,
+      default: false
+    },
+
     admission_status: {
       type: String,
       enum: ["pending", "confirmed", "cancelled"],

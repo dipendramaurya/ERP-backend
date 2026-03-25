@@ -51,14 +51,49 @@ export const getTopFiveSources = async (req, res) => {
   }
 };
 
-// 5. List all students with their attribution data
+// 5. List all students with their attribution data (with filtering support)
 export const getAllStudentsWithSource = async (req, res) => {
   try {
-    const data = await StudentSourceAttribution.find()
-      // FIX: Changed 'name' to 'full_name' to match your Student Schema
-      .populate("student_id", "full_name email mobile admission_no") 
-      .sort({ createdAt: -1 });
-    res.status(200).json({ success: true, data });
+    const { search, source, course } = req.query;
+    
+    // Build filter object
+    let filter = {};
+    
+    // Filter by source (primary_source)
+    if (source && source !== 'all') {
+      filter.primary_source = source;
+    }
+    
+    // Search by source name (case-insensitive partial match)
+    if (search && search.trim()) {
+      filter.primary_source = { 
+        $regex: search.trim(), 
+        $options: 'i' 
+      };
+    }
+    
+    // Build the query
+    let query = StudentSourceAttribution.find(filter);
+    
+    // If course filter is provided, we need to join with student data
+    if (course && course !== 'all') {
+      query = query.populate({
+        path: 'student_id',
+        match: { course_id: course },
+        select: 'full_name email mobile admission_no course_id'
+      });
+    } else {
+      query = query.populate("student_id", "full_name email mobile admission_no");
+    }
+    
+    const data = await query.sort({ createdAt: -1 });
+    
+    // Filter out null student_id results when course filter doesn't match
+    const filteredData = course && course !== 'all' 
+      ? data.filter(item => item.student_id !== null)
+      : data;
+    
+    res.status(200).json({ success: true, data: filteredData });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }

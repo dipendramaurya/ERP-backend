@@ -11,7 +11,7 @@ const studentPaymentSchema = new mongoose.Schema(
     fee_structure_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "StudentFeeStructure",
-      required: true
+      // required: true
     },
 
     installment_id: {

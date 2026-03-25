@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 
 const userSchema = new mongoose.Schema(
   {
-    name: { // <-- Ye naya field add karein
+    name: {
       type: String,
       required: true,
       trim: true,
@@ -19,19 +19,16 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
-
     phoneNumber: {
       type: String,
       required: true,
       trim: true,
     },
-
     role: {
       type: String,
-      enum: ["Director", "principal", "AccountsHead", "AdmissionHead"],
+      enum: ["Director", "AccountsHead", "AdmissionHead", "Management", "Admin"],
       required: true,
     },
-
     otp: {
       type: String,
       default: null,

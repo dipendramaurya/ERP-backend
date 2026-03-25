@@ -41,11 +41,19 @@ export const createOrUpdatePermissions = async (req, res) => {
       });
     }
 
+    // Convert comma-separated access strings to arrays
+    const processedAccessGranted = accessGranted.map(item => ({
+      moduleName: item.moduleName,
+      access: typeof item.access === 'string' 
+        ? item.access.split(',').map(a => a.trim()).filter(a => a)
+        : item.access
+    }));
+
     const permissions = await AccessPermission.findOneAndUpdate(
       { userId },
       { 
         userId,
-        accessGranted,
+        accessGranted: processedAccessGranted,
         updated_at: new Date()
       },
       { 

@@ -18,6 +18,9 @@ import accessPermissionRoutes from "./routes/accessPermissionRoutes.js";
 import admissionRoutes from "./routes/admissionRoutes.js";
 import approvalRoutes from "./routes/approvalRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
+import userRoutes from "./routes/userRoutes.js";
+import pendingPaymentsRoutes from "./routes/pendingPaymentRoutes.js";
+import sourceRoutes from "./routes/source.routes.js";
 
 
 
@@ -90,6 +93,9 @@ app.use("/api/courses", courseRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/approvals", approvalRoutes);
 app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/users", userRoutes);
+app.use("/api/pending-payments", pendingPaymentsRoutes);
+app.use("/api/sources", sourceRoutes);
 
 
 // =================================

@@ -16,7 +16,8 @@ const accessPermissionSchema = new mongoose.Schema(
           enum: [
             "Dashboard",
             "Students", 
-            "Sources",
+            "Source Attribution", // Legacy value for backward compatibility
+            "Sources", // New value
             "Fees",
             "Payments",
             "Receipts",
@@ -31,9 +32,10 @@ const accessPermissionSchema = new mongoose.Schema(
         },
 
         access: {
-          type: String,
+          type: [String], // Array of strings instead of single string
           required: true,
-          enum: ["View", "Edit", "Delete"]
+          enum: ["View", "Edit", "Delete"],
+          default: []
         }
       }
     ]

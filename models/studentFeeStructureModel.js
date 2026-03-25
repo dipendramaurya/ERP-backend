@@ -93,6 +93,16 @@ const studentFeeStructureSchema = new mongoose.Schema(
     updated_by: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User"
+    },
+
+    uniform_fees: {
+      type: Number,
+      default: 6600
+    },
+
+    isUniformFeesPaid: {
+      type: Boolean,
+      default: false
     }
   },
   {

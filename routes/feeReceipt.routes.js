@@ -28,7 +28,7 @@ router.post(
 router.get("/", protect, getAllReceipts);
 
 // DOWNLOAD RECEIPT PDF
-router.get("/download/:id", protect, downloadReceiptPDF);
+router.get("/download/:id", downloadReceiptPDF);
 
 // GET RECEIPT BY ID
 router.get("/:id", protect, getReceiptById);
