@@ -1,9 +1,12 @@
-// controllers/studentPaymentController.js
 import StudentPayment from "../models/studentPaymentModel.js";
 import StudentFeeInstallment from "../models/studentFeeInstallmentModel.js"; 
 import PendingPayment from "../models/pendingPaymentModel.js";
 import mongoose from "mongoose";
 import { createAuditLog } from "../services/auditLogService.js";
+// Brevo services import
+import { sendEmail, sendEmailWithAttachment } from "../config/brevo.js"; 
+// PDF Service import
+import { generateReceiptBuffer } from "../services/receiptPdf.service.js";
 
 // CREATE PAYMENT
 export const createPayment = async (req, res) => {
@@ -250,7 +253,7 @@ export const createPayment = async (req, res) => {
   }
 };
 
-// GET ALL PAYMENTS (Fixed for Frontend "N/A" issue)
+// GET ALL PAYMENTS
 export const getPayments = async (req, res) => {
   try {
     const { search, course, session, currentYear, currentSem } = req.query;
@@ -422,7 +425,6 @@ export const updatePayment = async (req, res) => {
       { new: true }
     );
 
-    // Ledger Sync: If amount changed
     if (req.body.amount && Number(req.body.amount) !== oldPayment.amount) {
       const diff = Number(req.body.amount) - oldPayment.amount;
       
@@ -470,7 +472,6 @@ export const deletePayment = async (req, res) => {
       return res.status(404).json({ success: false, message: "Payment not found" });
     }
 
-    // REVERSE LEDGER logic
     if (payment.installment_id) {
       // Get the installment to recalculate status and balance
       const installment = await StudentFeeInstallment.findById(payment.installment_id);

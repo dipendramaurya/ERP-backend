@@ -30,15 +30,8 @@ const numberToWords = (num) => {
   return str;
 };
 
-export const generateReceiptPDF = (receipt, res) => {
-
-  const doc = new PDFDocument({ size: "A4", margin: 40 });
-
-  res.setHeader("Content-Disposition", `attachment; filename=receipt-${receipt.receipt_no}.pdf`);
-  res.setHeader("Content-Type", "application/pdf");
-
-  doc.pipe(res);
-
+// HELPER: CORE DESIGN LOGIC (Don't repeat code)
+const drawReceiptDesign = (doc, receipt) => {
   const startX = 40;
   const startY = 40;
   const width = 515;
@@ -162,30 +155,21 @@ export const generateReceiptPDF = (receipt, res) => {
   doc.font("Helvetica");
 
   items.forEach((item) => {
-
     total += item.amount;
-
     doc.text(item.fee_head, col1 + 10, currentY + 5);
-
     doc.text(monthName, col2 + 5, currentY + 5);
-
     doc.text(item.amount.toFixed(2), col3, currentY + 5, {
       width: 95,
       align: "right"
     });
-
     doc.moveTo(col1, currentY + rowHeight)
       .lineTo(col4, currentY + rowHeight)
       .stroke();
-
     currentY += rowHeight;
-
   });
 
   doc.font("Helvetica-Bold");
-
   doc.text("TOTAL", col1 + 10, currentY + 5);
-
   doc.text(total.toFixed(2), col3, currentY + 5, {
     width: 95,
     align: "right"
@@ -197,15 +181,12 @@ export const generateReceiptPDF = (receipt, res) => {
 
   // VERTICAL LINES
   const tableBottom = currentY + rowHeight;
-
   doc.moveTo(col2, tableStartY).lineTo(col2, tableBottom).stroke();
   doc.moveTo(col3, tableStartY).lineTo(col3, tableBottom).stroke();
 
   // FOOTER
   const footerY = tableBottom + 10;
-
   doc.font("Helvetica").fontSize(9);
-
   doc.text(`In Words : ${numberToWords(Math.floor(total))}`, startX + 10, footerY);
 
   doc.text(
@@ -222,7 +203,6 @@ export const generateReceiptPDF = (receipt, res) => {
     "N/A";
 
   doc.text(`Transaction Number : ${transactionNo}`, startX + 10, footerY + 55);
-
   doc.text("Thank you for your payment.", startX + 10, footerY + 70);
 
   doc.text(
@@ -240,6 +220,35 @@ export const generateReceiptPDF = (receipt, res) => {
       footerY + 70,
       { width: 240, align: "right" }
     );
+};
 
+// 1. ORIGINAL FUNCTION (For Download)
+export const generateReceiptPDF = (receipt, res) => {
+  const doc = new PDFDocument({ size: "A4", margin: 40 });
+  res.setHeader("Content-Disposition", `attachment; filename=receipt-${receipt.receipt_no}.pdf`);
+  res.setHeader("Content-Type", "application/pdf");
+  doc.pipe(res);
+  
+  drawReceiptDesign(doc, receipt); // Call shared design
+  
   doc.end();
+};
+
+// 2. NEW FUNCTION (For Email Attachment Buffer)
+export const generateReceiptBuffer = (receipt) => {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "A4", margin: 40 });
+    let buffers = [];
+
+    doc.on('data', buffers.push.bind(buffers));
+    doc.on('end', () => {
+      let pdfData = Buffer.concat(buffers);
+      resolve(pdfData);
+    });
+    doc.on('error', reject);
+
+    drawReceiptDesign(doc, receipt); // Call same design logic
+
+    doc.end();
+  });
 };
