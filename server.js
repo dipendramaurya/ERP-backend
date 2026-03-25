@@ -2,9 +2,11 @@ import express from "express";
 import dotenv from "dotenv";
 import cors from "cors";
 import morgan from "morgan";
+import cron from "node-cron";
 
 import connectDB from "./config/db.js";
 
+// Existing Routes
 import studentRoutes from "./routes/studentRoutes.js";
 import studentFeeStructureRoutes from "./routes/studentFeeStructureRoutes.js";
 import studentFeeInstallmentRoutes from "./routes/studentFeeInstallmentRoutes.js";
@@ -19,64 +21,74 @@ import admissionRoutes from "./routes/admissionRoutes.js";
 import approvalRoutes from "./routes/approvalRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
 
-
+// Reminder Routes & Controller Logic
+import reminderRoutes from "./routes/reminderRoutes.js"; 
+import { processDailyReminders } from "./controllers/reminderController.js";
 
 // =================================
 // ENV CONFIG
 // =================================
-
 dotenv.config();
-
 
 // =================================
 // APP INIT
 // =================================
-
 const app = express();
-
 
 // =================================
 // DATABASE CONNECTION
 // =================================
-
 connectDB();
-
 
 // =================================
 // GLOBAL MIDDLEWARES
 // =================================
-
-// JSON parser
 app.use(express.json());
-
-// CORS (for frontend)
 app.use(
   cors({
-    origin: "http://localhost:5173", // Vite frontend
+    origin: process.env.FRONTEND_URL || "http://localhost:5173", // Vite frontend
     credentials: true
   })
 );
-
-// API logger
 app.use(morgan("dev"));
 
+// =================================
+// AUTOMATION (CRON JOBS)
+// =================================
+/**
+ * CRON Syntax: "minute hour day-of-month month day-of-week"
+ * "0 11 * * *" means:
+ * - 0: At minute 0
+ * - 11: At 11:00 AM (24-hour format)
+ * - Timezone: Asia/Kolkata (Covers Lucknow/India)
+ */
+cron.schedule("0 11 * * *", async () => {
+  try {
+    console.log("⏰ [SYSTEM]: Started Automated Fee Reminders for 11:00 AM IST...");
+    const result = await processDailyReminders();
+    console.log(`✅ [SYSTEM]: Reminders sent successfully! Count: ${result?.sentCount || 0}`);
+  } catch (error) {
+    console.error("❌ [SYSTEM ERROR]: Automated reminder job failed:", error.message);
+  }
+}, {
+  scheduled: true,
+  timezone: "Asia/Kolkata" 
+});
 
 // =================================
 // HEALTH CHECK ROUTE
 // =================================
-
 app.get("/", (req, res) => {
   res.status(200).json({
     success: true,
-    message: "LBS Admissions ERP Backend Running 🚀"
+    message: "LBS Admissions ERP Backend Running 🚀",
+    serverTime: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
   });
 });
-
 
 // =================================
 // API ROUTES
 // =================================
-
 app.use("/api/auth", authRoutes);
 app.use("/api/access-permissions", accessPermissionRoutes);
 app.use("/api/admissions", admissionRoutes);
@@ -90,12 +102,11 @@ app.use("/api/courses", courseRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/approvals", approvalRoutes);
 app.use("/api/dashboard", dashboardRoutes);
-
+app.use("/api/reminders", reminderRoutes); 
 
 // =================================
 // 404 HANDLER
 // =================================
-
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -103,27 +114,22 @@ app.use((req, res) => {
   });
 });
 
-
 // =================================
 // GLOBAL ERROR HANDLER
 // =================================
-
 app.use((err, req, res, next) => {
   console.error("Server Error:", err);
-
   res.status(500).json({
     success: false,
     message: err.message || "Internal Server Error"
   });
 });
 
-
 // =================================
 // SERVER START
 // =================================
-
 const PORT = process.env.PORT || 5000;
-
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
+  
 });
