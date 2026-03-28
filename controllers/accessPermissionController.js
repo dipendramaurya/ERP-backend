@@ -1,67 +1,124 @@
 import AccessPermission from "../models/accessPermissionModel.js";
 
-// Get permissions by userId
+/// Helper function to map Excel sheet data based on user roles.
+const getMappedPermissionsByRole = (role) => {
+    const isMgmt = role === "Management";
+    const isDir = role === "Director / Principal" || role === "Director";
+    const isAcc = role === "Accounts Head";
+    const isAdm = role === "Admissions Head";
+
+    return [
+        {
+            moduleName: "Dashboard",
+            accessNames: [{ name: "View Dashboard", permission: "Yes" }]
+        },
+        {
+            moduleName: "Students",
+            accessNames: [
+                { name: "View Student Mobile", permission: isMgmt ? "Yes" : "No" },
+                { name: "View Student Email", permission: isMgmt ? "Yes" : "No" },
+                { name: "Edit Student Details", permission: isMgmt ? "Yes" : "No" }
+            ]
+        },
+        {
+            moduleName: "Source Attribution",
+            accessNames: [
+                { name: "View Source Attribution", permission: "Yes" },
+                { name: "Edit Source Attribution", permission: isMgmt ? "Yes" : (isAdm ? "Request Only" : "No") },
+                { name: "Resolve Attribution Conflict", permission: (isMgmt || isDir) ? "Yes" : "No" }
+            ]
+        },
+        {
+            moduleName: "Fee Ledger",
+            accessNames: [
+                { name: "View Fee Ledger", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
+                { name: "Edit Fee Structure", permission: isMgmt ? "Yes" : "Request" }
+            ]
+        },
+        {
+            moduleName: "Payments",
+            accessNames: [
+                { name: "Record Payments", permission: (isMgmt || isAcc) ? "Yes" : "No" },
+                { name: "Issue Fee Receipt", permission: (isMgmt || isAcc) ? "Yes" : "No" },
+                { name: "Reprint Receipt", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" }
+            ]
+        },
+        {
+            moduleName: "Pending Payments",
+            accessNames: [
+                { name: "View Dues Reports", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
+                { name: "Request Receipt Correction", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
+                { name: "Download Reports", permission: isMgmt ? "Yes" : "No" }
+            ]
+        },
+        {
+            moduleName: "Reminders",
+            accessNames: [{ name: "Send Manual Reminder", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" }]
+        },
+        {
+            moduleName: "Approvals",
+            accessNames: [
+                { name: "Approve Receipt Correction", permission: (isMgmt || isDir) ? "Yes" : "No" },
+                { name: "Approve Incentive", permission: (isMgmt || isDir) ? "Yes" : "No" },
+                { name: "Approve Change Request", permission: (isMgmt || isDir) ? "Yes" : "No" },
+                { name: "Final OTP Approval", permission: (isMgmt || isDir) ? "Yes" : "No" }
+            ]
+        },
+        {
+            moduleName: "User Management",
+            accessNames: [
+                { name: "View Incentive Module", permission: (isMgmt || isDir) ? "Yes" : "No" },
+                { name: "Request Record Change", permission: "Yes" },
+                { name: "Delete Records", permission: "Request" }
+            ]
+        },
+        {
+            moduleName: "Audit Logs",
+            accessNames: [{ name: "View Audit Logs", permission: (isMgmt || isDir) ? "Yes" : "No" }]
+        }
+    ];
+};
+
+// 1. Get permissions by userId (For Sidebar)
 export const getPermissionsByUserId = async (req, res) => {
   try {
     const { userId } = req.params;
-
     const permissions = await AccessPermission.findOne({ userId })
-      .populate('userId', 'email role')
+      .populate('userId', 'email role name')
       .lean();
 
     if (!permissions) {
-      return res.status(404).json({
-        success: false,
-        message: "No permissions found for this user"
-      });
+      return res.status(404).json({ success: false, message: "No permissions found" });
     }
-
-    res.status(200).json({
-      success: true,
-      data: permissions
-    });
+    res.status(200).json({ success: true, data: permissions });
   } catch (error) {
-    console.error("Error fetching permissions:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to fetch permissions"
-    });
+    res.status(500).json({ success: false, message: "Failed to fetch permissions" });
   }
 };
 
-// Create or update permissions for a user
+// 2. Create or Update: Logic based on the Permission Mapping Table.
 export const createOrUpdatePermissions = async (req, res) => {
   try {
-    const { userId, accessGranted } = req.body;
+    const { userId, role, accessGranted } = req.body;
 
-    if (!userId || !accessGranted || !Array.isArray(accessGranted)) {
-      return res.status(400).json({
-        success: false,
-        message: "userId and accessGranted array are required"
-      });
+    if (!userId) {
+      return res.status(400).json({ success: false, message: "userId is required" });
     }
 
-    // Convert comma-separated access strings to arrays
-    const processedAccessGranted = accessGranted.map(item => ({
-      moduleName: item.moduleName,
-      access: typeof item.access === 'string' 
-        ? item.access.split(',').map(a => a.trim()).filter(a => a)
-        : item.access
-    }));
+   // Prioritizes manual access configuration; falls back to role-based auto-mapping if none is provided.
+    const finalAccessData = (accessGranted && Array.isArray(accessGranted)) 
+        ? accessGranted 
+        : getMappedPermissionsByRole(role);
 
     const permissions = await AccessPermission.findOneAndUpdate(
       { userId },
       { 
-        userId,
-        accessGranted: processedAccessGranted,
-        updated_at: new Date()
+        userId, 
+        accessGranted: finalAccessData,
+        updated_at: new Date() 
       },
-      { 
-        upsert: true, 
-        new: true,
-        runValidators: true
-      }
-    ).populate('userId', 'email role');
+      { upsert: true, new: true, runValidators: true }
+    ).populate('userId', 'email role name');
 
     res.status(200).json({
       success: true,
@@ -69,96 +126,59 @@ export const createOrUpdatePermissions = async (req, res) => {
       message: "Permissions updated successfully"
     });
   } catch (error) {
-    console.error("Error updating permissions:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to update permissions"
-    });
+    res.status(500).json({ success: false, message: "Failed to update permissions" });
   }
 };
 
-// Delete permissions for a user
+// 3. Delete Permissions (Admin)
 export const deletePermissions = async (req, res) => {
   try {
     const { userId } = req.params;
-
     const result = await AccessPermission.deleteOne({ userId });
 
     if (result.deletedCount === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "No permissions found for this user"
-      });
+      return res.status(404).json({ success: false, message: "Record not found" });
     }
-
-    res.status(200).json({
-      success: true,
-      message: "Permissions deleted successfully"
-    });
+    res.status(200).json({ success: true, message: "Permissions deleted successfully" });
   } catch (error) {
-    console.error("Error deleting permissions:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to delete permissions"
-    });
+    res.status(500).json({ success: false, message: "Failed to delete permissions" });
   }
 };
 
-// Get all permissions (for admin view)
+// 4. Get All Permissions (Admin View)
 export const getAllPermissions = async (req, res) => {
   try {
     const permissions = await AccessPermission.find({})
-      .populate('userId', 'email role')
+      .populate('userId', 'email role name')
       .lean();
 
-    res.status(200).json({
-      success: true,
-      data: permissions
-    });
+    res.status(200).json({ success: true, data: permissions });
   } catch (error) {
-    console.error("Error fetching all permissions:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to fetch permissions"
-    });
+    res.status(500).json({ success: false, message: "Failed to fetch all permissions" });
   }
 };
 
-// Check if user has specific access for a module
+// 5. Check Module Access (Frontend Button Hide/Show Logic)
 export const checkModuleAccess = async (req, res) => {
   try {
-    const { userId, moduleName, accessType } = req.body;
-
-    if (!userId || !moduleName || !accessType) {
-      return res.status(400).json({
-        success: false,
-        message: "userId, moduleName, and accessType are required"
-      });
-    }
+    const { userId, moduleName, permissionName } = req.body;
 
     const permissions = await AccessPermission.findOne({ userId });
+    if (!permissions) return res.status(404).json({ hasAccess: false });
 
-    if (!permissions) {
-      return res.status(404).json({
-        success: false,
-        message: "No permissions found for this user"
-      });
-    }
+   // Find module
+    const module = permissions.accessGranted.find(m => m.moduleName === moduleName);
+    if (!module) return res.status(200).json({ hasAccess: false });
 
-    const modulePermission = permissions.accessGranted.find(
-      perm => perm.moduleName === moduleName && perm.access === accessType
-    );
+    // Check specific permission
+    const specificPerm = module.accessNames.find(a => a.name === permissionName);
 
     res.status(200).json({
       success: true,
-      hasAccess: !!modulePermission,
-      message: modulePermission ? "Access granted" : "Access denied"
+      hasAccess: specificPerm?.permission === "Yes",
+      permissionStatus: specificPerm ? specificPerm.permission : "No"
     });
   } catch (error) {
-    console.error("Error checking module access:", error);
-    res.status(500).json({
-      success: false,
-      message: "Failed to check module access"
-    });
+    res.status(500).json({ success: false, message: "Check failed" });
   }
 };

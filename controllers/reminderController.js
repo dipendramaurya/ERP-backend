@@ -8,7 +8,6 @@ const ACCOUNTS_HEAD_EMAIL = process.env.ACCOUNTS_HEAD_EMAIL || "accounts@lbs.com
 
 /**
  * 1. GET ALL REMINDERS (For Frontend Table)
- * Fetching pending installments with student details
  */
 export const getReminders = async (req, res) => {
   try {
@@ -27,7 +26,6 @@ export const getReminders = async (req, res) => {
     };
 
     const formattedData = reminders.flatMap(doc => {
-      
       const studentInfo = doc.student_id ? { 
         _id: doc.student_id._id,
         name: doc.student_id.full_name,
@@ -66,14 +64,15 @@ export const getReminders = async (req, res) => {
 };
 
 /**
- * 2. AUTOMATED DAILY REMINDERS
+ * 2. AUTOMATED DAILY REMINDERS (Updated for 30, 15, 7, 5, 3, 1 Days)
  */
 export const processDailyReminders = async () => {
   try {
     console.log("⏰ Started: Automated Fee Reminder Check");
-    const todayStr = moment().format('YYYY-MM-DD');
-    const threeDaysLimit = moment().add(3, 'days').format('YYYY-MM-DD');
-    const oneDayLimit = moment().add(1, 'days').format('YYYY-MM-DD');
+    const todayStr = moment().startOf('day');
+    
+ // List of days for reminders
+    const reminderDays = [30, 15, 7, 5, 3, 1];
 
     const feeRecords = await StudentFeeInstallment.find({
       "installments.status": "pending"
@@ -87,18 +86,20 @@ export const processDailyReminders = async () => {
       let isModified = false;
       for (const inst of doc.installments) {
         if (inst.status === 'pending') {
-          const dueDateFormatted = moment(inst.due_date).format('YYYY-MM-DD');
-          let daysRemaining = 0;
+          const dueDate = moment(inst.due_date).startOf('day');
+          const daysRemaining = dueDate.diff(todayStr, 'days');
 
-          if (dueDateFormatted === threeDaysLimit) daysRemaining = 3;
-          else if (dueDateFormatted === oneDayLimit) daysRemaining = 1;
+          // Check if a reminder should be sent today (30, 15, 7, 5, 3, or 1 days remaining)
+          const shouldSendToday = reminderDays.includes(daysRemaining);
 
+      
+          // Check for today's sent reminder status
           const alreadySentToday = inst.lastReminderSent && 
-                                   moment(inst.lastReminderSent).format('YYYY-MM-DD') === todayStr;
+                                   moment(inst.lastReminderSent).isSame(moment(), 'day');
 
-          if (daysRemaining > 0 && !alreadySentToday) {
+          if (shouldSendToday && !alreadySentToday) {
             const emailBody = getFeeReminderTemplate(
-              doc.student_id.full_name, // Use full_name
+              doc.student_id.full_name,
               inst.amount_due, 
               moment(inst.due_date).format('DD-MM-YYYY'),
               daysRemaining
@@ -118,6 +119,7 @@ export const processDailyReminders = async () => {
       }
       if (isModified) await doc.save();
     }
+    console.log(`✅ Finished: ${sentCount} reminders sent.`);
     return { sentCount };
   } catch (error) {
     console.error("❌ CRITICAL ERROR:", error.message);
@@ -144,10 +146,10 @@ export const sendSingleReminder = async (req, res) => {
     const inst = doc.installments.id(installment_id);
     if (!inst) throw new Error("Installment not found");
 
-    const daysRemaining = moment(inst.due_date).diff(moment(), 'days');
+    const daysRemaining = moment(inst.due_date).diff(moment().startOf('day'), 'days');
 
     const emailBody = getFeeReminderTemplate(
-      doc.student_id.full_name, // Use full_name
+      doc.student_id.full_name,
       inst.amount_due,
       moment(inst.due_date).format('DD-MM-YYYY'),
       daysRemaining > 0 ? daysRemaining : 0
@@ -173,7 +175,6 @@ export const sendSingleReminder = async (req, res) => {
  */
 export const sendPaymentReceipt = async (studentData, paymentDetails, pdfBuffer) => {
   try {
-    // Note: studentData should contain full_name
     const name = studentData.full_name || studentData.name;
     const email = studentData.email;
     
