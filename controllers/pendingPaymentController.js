@@ -55,10 +55,10 @@ export const createPendingPayment = async (req, res) => {
 // GET ALL PENDING PAYMENTS (with filtering support)
 export const getPendingPayments = async (req, res) => {
   try {
-    const { search, course, session, currentYear, currentSem } = req.query;
+    const { search, course, session, currentYear, currentSem, paymentType } = req.query;
     
     console.log('=== PENDING PAYMENT FILTER DEBUG ===');
-    console.log('Query parameters:', { search, course, session, currentYear, currentSem });
+    console.log('Query parameters:', { search, course, session, currentYear, currentSem, paymentType });
     
     // Build aggregation pipeline for filtering
     let pipeline = [];
@@ -127,6 +127,15 @@ export const getPendingPayments = async (req, res) => {
         'studentData.currentSem': parseInt(currentSem)
       };
       console.log('Added semester condition:', matchConditions);
+    }
+    
+    // Filter by payment type
+    if (paymentType && paymentType !== 'all') {
+      matchConditions = {
+        ...matchConditions,
+        paymentType: paymentType
+      };
+      console.log('Added payment type condition:', matchConditions);
     }
     
     // Add match stage
@@ -402,7 +411,7 @@ export const getPendingPaymentsSummary = async (req, res) => {
       console.log('Added semester condition:', matchConditions);
     }
     
-    // Add match stage
+    // Filter by payment type\n    if (paymentType && paymentType !== 'all') {\n      matchConditions = {\n        ...matchConditions,\n        paymentType: paymentType\n      };\n      console.log('Added payment type condition:', matchConditions);\n    }\n    \n    // Add match stage
     pipeline.push({ $match: matchConditions });
     console.log('Final match conditions:', JSON.stringify(matchConditions, null, 2));
     
