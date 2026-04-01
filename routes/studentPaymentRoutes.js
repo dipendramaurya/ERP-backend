@@ -8,23 +8,23 @@ import {
   deletePayment
 } from "../controllers/studentPaymentController.js";
 
-import { protect } from "../middleware/authMiddleware.js";
+import { protect, authorizePermission } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
 // CREATE PAYMENT
-router.post("/", protect, createPayment);
+router.post("/", protect, authorizePermission("Payments", "Record Payments"), createPayment);
 
 // GET ALL PAYMENTS
-router.get("/", protect, getPayments);
+router.get("/", protect, authorizePermission("Payments", "Record Payments"), getPayments);
 
 // GET SINGLE PAYMENT
-router.get("/:id", protect, getPaymentById);
+router.get("/:id", protect, authorizePermission("Payments", "Record Payments"), getPaymentById);
 
 // UPDATE PAYMENT
-router.put("/:id", protect, updatePayment);
+router.put("/:id", protect, authorizePermission("Payments", "Record Payments"), updatePayment);
 
 // DELETE PAYMENT
-router.delete("/:id", protect, deletePayment);
+router.delete("/:id", protect, authorizePermission("Payments", "Delete Payment Record"), deletePayment);
 
 export default router;

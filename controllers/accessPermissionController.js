@@ -1,11 +1,12 @@
 import AccessPermission from "../models/accessPermissionModel.js";
 
 /// Helper function to map Excel sheet data based on user roles.
-const getMappedPermissionsByRole = (role) => {
-    const isMgmt = role === "Management";
-    const isDir = role === "Director / Principal" || role === "Director";
-    const isAcc = role === "Accounts Head";
-    const isAdm = role === "Admissions Head";
+export const getMappedPermissionsByRole = (role) => {
+    const normalizedRole = String(role || "").trim().toLowerCase();
+    const isMgmt = normalizedRole === "management" || normalizedRole === "admin";
+    const isDir = normalizedRole === "director / principal" || normalizedRole === "director" || normalizedRole === "principal";
+    const isAcc = normalizedRole === "accounts head" || normalizedRole === "accountshead";
+    const isAdm = normalizedRole === "admissions head" || normalizedRole === "admissionhead" || normalizedRole === "admission";
 
     return [
         {
@@ -17,7 +18,8 @@ const getMappedPermissionsByRole = (role) => {
             accessNames: [
                 { name: "View Student Mobile", permission: isMgmt ? "Yes" : "No" },
                 { name: "View Student Email", permission: isMgmt ? "Yes" : "No" },
-                { name: "Edit Student Details", permission: isMgmt ? "Yes" : "No" }
+                { name: "Edit Student Details", permission: isMgmt ? "Yes" : "No" },
+                { name: "Delete Student", permission: isMgmt ? "Yes" : "No" } // Added Delete
             ]
         },
         {
@@ -32,7 +34,8 @@ const getMappedPermissionsByRole = (role) => {
             moduleName: "Fee Ledger",
             accessNames: [
                 { name: "View Fee Ledger", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
-                { name: "Edit Fee Structure", permission: isMgmt ? "Yes" : "Request" }
+                { name: "Edit Fee Structure", permission: isMgmt ? "Yes" : "Request" },
+                { name: "Delete Fee Entry", permission: isMgmt ? "Yes" : "Request" } // Added Delete
             ]
         },
         {
@@ -40,7 +43,8 @@ const getMappedPermissionsByRole = (role) => {
             accessNames: [
                 { name: "Record Payments", permission: (isMgmt || isAcc) ? "Yes" : "No" },
                 { name: "Issue Fee Receipt", permission: (isMgmt || isAcc) ? "Yes" : "No" },
-                { name: "Reprint Receipt", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" }
+                { name: "Reprint Receipt", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
+                { name: "Delete Payment Record", permission: isMgmt ? "Yes" : "Request" } // Added Delete
             ]
         },
         {

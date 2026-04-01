@@ -10,8 +10,7 @@ export const createAuditLog = async ({
 }) => {
   try {
     const log = await AuditLog.create({
-      userId,
-      // Safety Fallback: Agar userName undefined hai toh "System/Unknown" save karein
+      userId,    
       userName: userName || "Unknown User", 
       moduleName,
       actionPerformed,

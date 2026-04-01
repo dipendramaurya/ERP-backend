@@ -3,6 +3,7 @@ import { createAuditLog } from "../services/auditLogService.js";
 import { sendEmail } from "../config/brevo.js";
 import StudentPayment from "../models/studentPaymentModel.js";
 import Student from "../models/studentModel.js";
+import StudentSourceAttribution from "../models/studentSourceAttributionModel.js";
 
 /**
  * @desc    Create a new approval request & Send OTP via Brevo
@@ -46,8 +47,6 @@ export const createApprovalRequest = async (req, res) => {
 
         // --- SEND EMAIL NOTIFICATION VIA BREVO ---
         const emailSubject = `Approval Required: ${actionType} - LBS ERP`;
-        
-        // Using req.user.name instead of email for better personalization
         const requesterName = req.user.name || "Administrator";
         
         const emailHtml = `
@@ -73,11 +72,11 @@ export const createApprovalRequest = async (req, res) => {
             console.error("<<<< ERROR: BREVO EMAIL FAILED >>>>", mailErr.message);
         }
 
-        // 3. AUDIT LOGGING (Fixed: Using req.user.name)
+        // 3. AUDIT LOGGING
         try {
             await createAuditLog({
                 userId: req.user._id,
-                userName: req.user.name, // FIXED: Now uses user name instead of email
+                userName: req.user.name, 
                 moduleName: "Approvals",
                 actionPerformed: `New ${actionType} request initiated for ${module}. OTP sent.`,
                 ipAddress: req.ip,
@@ -98,7 +97,7 @@ export const createApprovalRequest = async (req, res) => {
 };
 
 /**
- * @desc    Verify OTP & Execute Action
+ * @desc    Verify OTP & Execute Action (Includes DELETE & UPDATE logic)
  * @route   POST /api/approvals/verify
  */
 export const verifyAndExecuteApproval = async (req, res) => {
@@ -112,25 +111,111 @@ export const verifyAndExecuteApproval = async (req, res) => {
         if (new Date() > request.otpExpires) return res.status(400).json({ success: false, message: "OTP expired." });
 
         let executionMessage = "Action approved successfully.";
+        const normalizedModule = request.module?.toLowerCase();
+
+        // --- PAYLOAD CLEANING: Use only changed values from newData, comparing against oldData ---
+        const rawData = request.payload?.newData || request.payload;
+        const oldData = request.payload?.oldData || {};
+        const cleanedFields = {};
+
+        const normalizeValue = (value) => {
+            if (value === "" || value === null || value === undefined) return "";
+            if (typeof value === 'object') {
+                if (value?._id) return String(value._id);
+                try { return JSON.stringify(value); } catch { return String(value); }
+            }
+            return String(value);
+        };
+
+        if (rawData && typeof rawData === 'object') {
+            Object.keys(rawData).forEach(key => {
+                const rawValue = rawData[key];
+                if (rawValue === "" || rawValue === null || rawValue === undefined) return;
+                const oldValue = oldData[key];
+                if (normalizeValue(rawValue) === normalizeValue(oldValue)) return;
+                cleanedFields[key] = rawValue;
+            });
+        }
 
         // --- DYNAMIC EXECUTION ---
-        
-        // 1. Case: DELETE PAYMENT
-        if (request.actionType === 'DELETE' && (request.module === 'Payment' || request.module === 'Payments')) {
-            const paymentId = request.payload?.paymentId;
-            if (paymentId) {
-                await StudentPayment.findByIdAndDelete(paymentId);
+        let entityId = null;
+
+        // 1. Case: DELETE/UPDATE PAYMENT
+        if (normalizedModule === 'payment' || normalizedModule === 'payments') {
+            const paymentId = request.payload?.paymentId || request.payload?.oldData?.paymentId || request.payload?.oldData?._id || request.payload?.newData?.paymentId || request.payload?.newData?._id;
+            entityId = paymentId;
+            
+            if (!paymentId) {
+                return res.status(400).json({ success: false, message: "Payment id is missing for this request." });
+            }
+
+            if (request.actionType === 'DELETE') {
+                const deletedPayment = await StudentPayment.findByIdAndDelete(paymentId);
+                if (!deletedPayment) {
+                    return res.status(404).json({ success: false, message: "Payment record not found." });
+                }
                 executionMessage = "Payment record deleted successfully.";
+            } else if (request.actionType === 'UPDATE') {
+                if (Object.keys(cleanedFields).length === 0) {
+                    return res.status(400).json({ success: false, message: "No valid fields were provided for updating the payment." });
+                }
+                const updatedPayment = await StudentPayment.findByIdAndUpdate(paymentId, { $set: cleanedFields }, { new: true, runValidators: true });
+                if (!updatedPayment) {
+                    return res.status(404).json({ success: false, message: "Payment record not found." });
+                }
+                executionMessage = "Payment record updated successfully.";
             }
         }
 
-        // 2. Case: DELETE STUDENT 
-        if (request.actionType === 'DELETE' && (request.module === 'Student' || request.module === 'Students')) {
-            const studentId = request.payload?.studentId;
-            if (studentId) {
-                await Student.findByIdAndDelete(studentId);
+        // 2. Case: UPDATE SOURCE ATTRIBUTION
+        if (normalizedModule === 'source attribution') {
+            const attributionId = request.payload?.sourceAttributionId || request.payload?.oldData?.sourceAttributionId || request.payload?.newData?.sourceAttributionId;
+            entityId = attributionId;
+
+            if (!attributionId) {
+                return res.status(400).json({ success: false, message: "Source attribution id is missing for this request." });
+            }
+
+            if (request.actionType !== 'UPDATE') {
+                return res.status(400).json({ success: false, message: "Only update requests are supported for Source Attribution." });
+            }
+
+            if (Object.keys(cleanedFields).length === 0) {
+                return res.status(400).json({ success: false, message: "No valid fields were provided for updating the source attribution." });
+            }
+
+            const updatedAttribution = await StudentSourceAttribution.findByIdAndUpdate(attributionId, { $set: cleanedFields }, { new: true, runValidators: true });
+            if (!updatedAttribution) {
+                return res.status(404).json({ success: false, message: "Source attribution record not found." });
+            }
+
+            executionMessage = "Source attribution updated successfully.";
+        }
+
+        // 3. Case: DELETE/UPDATE STUDENT 
+        if (normalizedModule === 'student' || normalizedModule === 'students') {
+            const studentId = request.payload?.studentId || request.targetStudents?.[0];
+            entityId = studentId;
+
+            if (!studentId) {
+                return res.status(400).json({ success: false, message: "Student id is missing for this request." });
+            }
+
+            if (request.actionType === 'DELETE') {
+                const deletedStudent = await Student.findByIdAndDelete(studentId);
+                if (!deletedStudent) {
+                    return res.status(404).json({ success: false, message: "Student record not found." });
+                }
                 executionMessage = "Student record deleted successfully.";
-                console.log(`[Action] Success: Student ${studentId} deleted via Approval.`);
+            } else if (request.actionType === 'UPDATE') {
+                if (Object.keys(cleanedFields).length === 0) {
+                    return res.status(400).json({ success: false, message: "No valid fields were provided for updating the student." });
+                }
+                const updatedStudent = await Student.findByIdAndUpdate(studentId, { $set: cleanedFields }, { new: true, runValidators: true });
+                if (!updatedStudent) {
+                    return res.status(404).json({ success: false, message: "Student record not found." });
+                }
+                executionMessage = "Student details updated successfully.";
             }
         }
 
@@ -140,10 +225,10 @@ export const verifyAndExecuteApproval = async (req, res) => {
         request.otpExpires = undefined;
         await request.save();
 
-        // 5. AUDIT LOGGING (Fixed: Using req.user.name)
+        // 5. AUDIT LOGGING
         await createAuditLog({
             userId: req.user._id,
-            userName: req.user.name, // FIXED: Now uses user name
+            userName: req.user.name,
             moduleName: "Approvals",
             actionPerformed: `OTP Verified. Executed ${request.actionType} for ${request.module}.`,
             ipAddress: req.ip,
@@ -169,7 +254,7 @@ export const getAllApprovals = async (req, res) => {
     try {
         const approvals = await Approval.find()
             .populate('requestedBy', 'name email')
-            .populate('targetStudents', 'full_name') 
+            .populate('targetStudents', 'full_name')
             .sort({ createdAt: -1 });
 
         res.status(200).json({

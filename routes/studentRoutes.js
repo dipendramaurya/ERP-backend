@@ -7,7 +7,7 @@ import {
   deleteStudent
 } from "../controllers/studentController.js";
 
-import { protect } from "../middleware/authMiddleware.js";
+import { protect, authorizePermission } from "../middleware/authMiddleware.js";
 import { auditLogMiddleware } from "../middleware/auditLogMiddleware.js";
 
 const router = express.Router();
@@ -17,6 +17,7 @@ const router = express.Router();
 router.post(
   "/",
   protect,
+  authorizePermission("Students", "Edit Student Details"),
   auditLogMiddleware(
     "Student",
     (req) => `Created student ${req.body.full_name || "Unknown"}`
@@ -29,6 +30,7 @@ router.post(
 router.get(
   "/",
   protect,
+  authorizePermission("Students", "View Student Mobile"),
   auditLogMiddleware(
     "Student",
     () => "Fetched all students"
@@ -41,6 +43,7 @@ router.get(
 router.get(
   "/:id",
   protect,
+  authorizePermission("Students", "View Student Mobile"),
   auditLogMiddleware(
     "Student",
     (req) => `Fetched student ${req.params.id}`
@@ -53,6 +56,7 @@ router.get(
 router.put(
   "/:id",
   protect,
+  authorizePermission("Students", "Edit Student Details"),
   auditLogMiddleware(
     "Student",
     (req) => `Updated student ${req.body.full_name || req.params.id}`
@@ -65,6 +69,7 @@ router.put(
 router.delete(
   "/:id",
   protect,
+  authorizePermission("Students", "Delete Student"),
   auditLogMiddleware(
     "Student",
     (req) => `Deleted student ${req.params.id}`

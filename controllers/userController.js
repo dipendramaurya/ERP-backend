@@ -1,12 +1,14 @@
 // controllers/userController.js
 import User from "../models/userModel.js";
+import AccessPermission from "../models/accessPermissionModel.js";
 import { createAuditLog } from "../services/auditLogService.js";
+import { getMappedPermissionsByRole } from "./accessPermissionController.js";
 
 // GET ALL USERS
 export const getUsers = async (req, res) => {
   try {
     const users = await User.find()
-      .select('-password -otp -__v')
+      .select("-password -otp -__v")
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -22,8 +24,7 @@ export const getUsers = async (req, res) => {
 // GET USER BY ID
 export const getUserById = async (req, res) => {
   try {
-    const user = await User.findById(req.params.id)
-      .select('-password -otp -__v');
+    const user = await User.findById(req.params.id).select("-password -otp -__v");
 
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
@@ -55,10 +56,20 @@ export const createUser = async (req, res) => {
       email,
       phoneNumber,
       password, // Password will be hashed by pre-save hook
-      role
+      role,
     });
 
     const savedUser = await user.save();
+
+    // ============================================================
+    // Auto access permission logic (Added)
+    // ============================================================
+    const defaultPermissions = getMappedPermissionsByRole(role);
+    await AccessPermission.create({
+      userId: savedUser._id,
+      accessGranted: defaultPermissions,
+    });
+    // ============================================================
 
     // Remove sensitive fields from response
     const userResponse = savedUser.toObject();
@@ -73,11 +84,11 @@ export const createUser = async (req, res) => {
       moduleName: "User Management",
       actionPerformed: `Created new user: ${name} (${email}) with role: ${role}`,
       ipAddress: req.ip,
-    }).catch(err => console.error("Audit log failed:", err.message));
+    }).catch((err) => console.error("Audit log failed:", err.message));
 
     res.status(201).json({
       success: true,
-      message: "User created successfully",
+      message: "User and Access Permissions created successfully",
       data: userResponse,
     });
   } catch (error) {
@@ -110,30 +121,29 @@ export const updateUser = async (req, res) => {
     if (name !== undefined) updateData.name = name;
     if (email !== undefined) updateData.email = email;
     if (phoneNumber !== undefined) updateData.phoneNumber = phoneNumber;
-    if (password !== undefined && password.trim() !== '') updateData.password = password; // Only update if password is provided
+    if (password !== undefined && password.trim() !== "") updateData.password = password; // Only update if password is provided
     if (role !== undefined) updateData.role = role;
 
     // Update user
-    const updatedUser = await User.findByIdAndUpdate(
-      userId,
-      updateData,
-      { new: true, runValidators: true }
-    ).select('-password -otp -__v');
+    const updatedUser = await User.findByIdAndUpdate(userId, updateData, {
+      new: true,
+      runValidators: true,
+    }).select("-password -otp -__v");
 
     // Audit log
     const changes = [];
     if (name !== undefined && name !== existingUser.name) changes.push(`name: ${existingUser.name} → ${name}`);
     if (email !== undefined && email !== existingUser.email) changes.push(`email: ${existingUser.email} → ${email}`);
     if (role !== undefined && role !== existingUser.role) changes.push(`role: ${existingUser.role} → ${role}`);
-    if (password !== undefined && password.trim() !== '') changes.push('password: updated');
+    if (password !== undefined && password.trim() !== "") changes.push("password: updated");
 
     createAuditLog({
       userId: req.user._id,
       userName: req.user.name || "Admin",
       moduleName: "User Management",
-      actionPerformed: `Updated user: ${existingUser.name}. Changes: ${changes.join(', ')}`,
+      actionPerformed: `Updated user: ${existingUser.name}. Changes: ${changes.join(", ")}`,
       ipAddress: req.ip,
-    }).catch(err => console.error("Audit log failed:", err.message));
+    }).catch((err) => console.error("Audit log failed:", err.message));
 
     res.status(200).json({
       success: true,
@@ -161,21 +171,24 @@ export const deleteUser = async (req, res) => {
       return res.status(400).json({ success: false, message: "You cannot delete your own account" });
     }
 
-    // Delete user
+    // 1. Delete user
     await User.findByIdAndDelete(userId);
+
+    // 2. DELETE ASSOCIATED PERMISSIONS (LOGIC ADDED)
+    await AccessPermission.deleteOne({ userId });
 
     // Audit log
     createAuditLog({
       userId: req.user._id,
       userName: req.user.name || "Admin",
       moduleName: "User Management",
-      actionPerformed: `Deleted user: ${user.name} (${user.email})`,
+      actionPerformed: `Deleted user: ${user.name} (${user.email}) and their permissions`,
       ipAddress: req.ip,
-    }).catch(err => console.error("Audit log failed:", err.message));
+    }).catch((err) => console.error("Audit log failed:", err.message));
 
     res.status(200).json({
       success: true,
-      message: "User deleted successfully",
+      message: "User and associated permissions deleted successfully",
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

@@ -25,6 +25,12 @@ const studentSchema = new mongoose.Schema(
       required: true
     },
 
+    phone_number: {
+      type: String,
+      //required: [true, "Student mobile number is required"],
+      match: [/^[0-9]{10}$/, "Please enter a valid 10-digit mobile number"]
+    },
+
     father_name: {
       type: String
     },

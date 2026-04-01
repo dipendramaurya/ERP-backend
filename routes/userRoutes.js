@@ -1,5 +1,5 @@
 import express from 'express';
-import { protect } from '../middleware/authMiddleware.js';
+import { protect, authorizePermission } from '../middleware/authMiddleware.js';
 import {
   getUsers,
   getUserById,
@@ -23,9 +23,9 @@ router.get('/:id', getUserById);
 router.post('/', createUser);
 
 // PUT /api/users/:id - Update user
-router.put('/:id', updateUser);
+router.put('/:id', authorizePermission("User Management", "Request Record Change"), updateUser);
 
 // DELETE /api/users/:id - Delete user
-router.delete('/:id', deleteUser);
+router.delete('/:id', authorizePermission("User Management", "Delete Records"), deleteUser);
 
 export default router;

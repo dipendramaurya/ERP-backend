@@ -1,4 +1,5 @@
 import StudentSourceAttribution from "../models/studentSourceAttributionModel.js";
+import { createAuditLog } from "../services/auditLogService.js";
 
 // 1. Fetch all unique primary source names
 export const getUniqueSources = async (req, res) => {
@@ -179,6 +180,14 @@ export const getConflictAttribution = async (req, res) => {
     if (!updatedRecord) {
       return res.status(404).json({ success: false, message: "Attribution record not found" });
     }
+
+    await createAuditLog({
+      userId: req.user?._id,
+      userName: req.user?.name,
+      moduleName: "Source Attribution",
+      actionPerformed: `Resolved source attribution conflict for ${updatedRecord.student_id?.full_name || 'student'} (${updatedRecord._id})`,
+      ipAddress: req.ip,
+    });
 
     res.status(200).json({ 
       success: true, 

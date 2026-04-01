@@ -47,10 +47,10 @@ const feeReceiptSchema = new mongoose.Schema(
       enum: ["cash", "upi", "card", "bank_transfer", "cheque"]
     },
 
-    // Nayi field yahan add kar di hai
+   
     semester: {
       type: String,
-      default: "I YEAR" // Aap isse "Semester 1" ya jo bhi format chahiye, default rakh sakte hain
+      default: "I YEAR" 
     },
 
     issued_by: {

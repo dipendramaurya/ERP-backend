@@ -128,6 +128,7 @@ export const getStudents = async (req, res) => {
         $or: [
           { full_name: searchRegex },
           { email: searchRegex },
+          { phone_number: searchRegex },
           { father_mobile_number: searchRegex },
           { mother_mobile_number: searchRegex },
           { admission_no: searchRegex }
@@ -190,8 +191,8 @@ export const getStudentById = async (req, res) => {
     const feeStructure = await FeeStructure.findOne({ course_id: student.course_id?._id });
 
     // 3. Fetch all installments for this student (Paid and Unpaid)
-    // Agar sirf unpaid chahiye toh status: { $ne: "paid" } add kar sakte hain
-    const installments = await StudentFeeInstallment.find({ student_id: req.params.id })
+   // Add { status: { $ne: "paid" } } to filter for unpaid records only.
+    const installments = await StudentFeeInstallment.find({ student_id: req.params.id, status: { $ne: "paid" } })
       .sort({ due_date: 1 });
 
     res.status(200).json({

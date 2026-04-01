@@ -1,5 +1,5 @@
 import express from "express";
-import { protect } from "../middleware/authMiddleware.js";
+import { protect, authorizePermission } from "../middleware/authMiddleware.js";
 import {
   getPendingPayments,
   getPendingPaymentsSummary
@@ -11,9 +11,9 @@ const router = express.Router();
 router.use(protect);
 
 // GET /api/pending-payments - Get all pending payments
-router.get("/", getPendingPayments);
+router.get("/", authorizePermission("Pending Payments", "View Dues Reports"), getPendingPayments);
 
 // GET /api/pending-payments/summary - Get pending payments summary statistics
-router.get("/summary", getPendingPaymentsSummary);
+router.get("/summary", authorizePermission("Pending Payments", "View Dues Reports"), getPendingPaymentsSummary);
 
 export default router;

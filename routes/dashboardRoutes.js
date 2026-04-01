@@ -1,5 +1,5 @@
 import express from 'express';
-import { protect } from '../middleware/authMiddleware.js';
+import { protect, authorizePermission } from '../middleware/authMiddleware.js';
 import { 
   getDashboardStats, 
   getFeeCollectionData, 
@@ -12,12 +12,12 @@ const router = express.Router();
 router.use(protect);
 
 // Get dashboard statistics
-router.get('/stats', getDashboardStats);
+router.get('/stats', authorizePermission("Dashboard", "View Dashboard"), getDashboardStats);
 
 // Get fee collection data for pie chart
-router.get('/fee-collection', getFeeCollectionData);
+router.get('/fee-collection', authorizePermission("Dashboard", "View Dashboard"), getFeeCollectionData);
 
 // Get monthly collection trend data
-router.get('/monthly-collection', getMonthlyCollectionData);
+router.get('/monthly-collection', authorizePermission("Dashboard", "View Dashboard"), getMonthlyCollectionData);
 
 export default router;

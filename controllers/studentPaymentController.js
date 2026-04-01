@@ -17,9 +17,8 @@ export const createPayment = async (req, res) => {
     console.log('Request body:', { student_id, installment_id, amount, pending_payment_id });
     console.log('User:', req.user);
 
-    let savedPayment; // Scope handle karne ke liye variable bahar declare kiya
-    let isUniformPaymentFlag = false; // PDF head decide karne ke liye
-
+    let savedPayment; // Declared variable outside to manage scope
+    let isUniformPaymentFlag = false; 
     // Check if this is from new pending payment system
     if (pending_payment_id) {
       console.log('Processing pending payment system...');
@@ -82,7 +81,7 @@ export const createPayment = async (req, res) => {
       isUniformPaymentFlag = true;
       console.log('Processing uniform fees payment...');
       
-      const StudentFeeStructure = require("../models/studentFeeStructureModel.js");
+      const StudentFeeStructure = (await import("../models/studentFeeStructureModel.js")).default;
       const feeStructure = await StudentFeeStructure.findOne({ student_id });
       
       if (feeStructure) {
@@ -208,7 +207,7 @@ export const createPayment = async (req, res) => {
         }
       } catch (automationError) {
         console.error("Automation Error (PDF/Email):", automationError.message);
-        // Payment save ho chuka hai, isliye hum response bhej sakte hain bhale hi mail fail ho jaye
+        // Payment saved successfully; returning response even if email fails
       }
 
       // Final Response
@@ -227,149 +226,127 @@ export const createPayment = async (req, res) => {
 
 // GET ALL PAYMENTS
 export const getPayments = async (req, res) => {
-  try {
-    const { search, course, session, currentYear, currentSem } = req.query;
-    
-    console.log('=== PAYMENT FILTER DEBUG ===');
-    console.log('Query parameters:', { search, course, session, currentYear, currentSem });
-    
-    // Build aggregation pipeline for filtering
-    let pipeline = [];
-    
-    // Lookup stage to populate student data
-    pipeline.push({
-      $lookup: {
-        from: 'students',
-        localField: 'student_id',
-        foreignField: '_id',
-        as: 'studentData'
-      }
-    });
-    
-    // Build match conditions
-    let matchConditions = {};
-    
-    // Search by student name (case-insensitive)
-    if (search && search.trim()) {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.full_name': { $regex: search.trim(), $options: 'i' }
-      };
-      console.log('Added search condition:', matchConditions);
-    }
-    
-    // Filter by course
-    if (course && course !== 'all') {
-      console.log('Course filter value:', course);
-      console.log('Course type:', typeof course);
-      try {
-        const courseIdObj = new mongoose.Types.ObjectId(course);
-        console.log('Converted to ObjectId:', courseIdObj);
-        matchConditions = {
-          ...matchConditions,
-          'studentData.course_id': courseIdObj
-        };
-        console.log('Added course condition:', matchConditions);
-      } catch (error) {
-        console.log('ObjectId conversion error:', error.message);
-      }
-    }
-    
-    // Filter by session
-    if (session && session !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.session': session
-      };
-      console.log('Added session condition:', matchConditions);
-    }
-    
-    // Filter by current year
-    if (currentYear && currentYear !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentYear': parseInt(currentYear)
-      };
-      console.log('Added year condition:', matchConditions);
-    }
-    
-    // Filter by current semester
-    if (currentSem && currentSem !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentSem': parseInt(currentSem)
-      };
-      console.log('Added semester condition:', matchConditions);
-    }
-    
-    // Add match stage if there are conditions
-    if (Object.keys(matchConditions).length > 0) {
-      pipeline.push({ $match: matchConditions });
-      console.log('Final match conditions:', JSON.stringify(matchConditions, null, 2));
-    }
-    
-    // Add sort, unwind, and project stages
-    pipeline.push(
-      { $sort: { created_at: -1, payment_date: -1 } },
-      { $unwind: '$studentData' }, // Unwind the studentData array
-      {
-        $project: {
-          _id: 1,
-          student_id: 1,
-          fee_structure_id: 1,
-          installment_id: 1,
-          receipt_id: 1,
-          payment_date: 1,
-          amount: 1,
-          payment_mode: 1,
-          transaction_reference: 1,
-          bank_name: 1,
-          remarks: 1,
-          entered_by: 1,
-          verified_by: 1,
-          created_at: 1,
-          updated_at: 1,
-          // Project unwound student fields
-          'studentData.full_name': 1,
-          'studentData.name': 1,
-          'studentData.admission_no': 1,
-          'studentData.email': 1,
-          'studentData.session': 1,
-          'studentData.currentYear': 1,
-          'studentData.currentSem': 1,
-          'studentData.course_id': 1
-        }
-      }
-    );
-    
-    const payments = await StudentPayment.aggregate(pipeline);
+ try {
+ const { search, course, session, currentYear, currentSem } = req.query;
+ 
+ console.log('=== PAYMENT FILTER DEBUG ===');
+ console.log('Query parameters:', { search, course, session, currentYear, currentSem });
+ 
+ // Build aggregation pipeline for filtering
+ let pipeline = [];
+ 
+ // Lookup stage to populate student data
+ pipeline.push({
+ $lookup: {
+ from: 'students',
+ localField: 'student_id',
+ foreignField: '_id',
+ as: 'studentData'
+ }
+ });
 
-    res.status(200).json({
-      success: true,
-      count: payments.length,
-      data: payments,
-    });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
+ // Build match conditions
+ let matchConditions = {};
+ 
+ // Search by student name (case-insensitive)
+ if (search && search.trim()) {
+ matchConditions['studentData.full_name'] = { $regex: search.trim(), $options: 'i' };
+ console.log('Added search condition:', matchConditions);
+ }
+ 
+ // Filter by course - with ObjectId validation
+ if (course && course !== 'all' && mongoose.Types.ObjectId.isValid(course)) {
+ try {
+ const courseIdObj = new mongoose.Types.ObjectId(course);
+ matchConditions['studentData.course_id'] = courseIdObj;
+ } catch (error) {
+ console.log('ObjectId conversion error:', error.message);
+ }
+ }
+ 
+ // Filter by session
+ if (session && session !== 'all') {
+ matchConditions['studentData.session'] = session;
+ }
+ 
+ // Filter by current year
+ if (currentYear && currentYear !== 'all') {
+ matchConditions['studentData.currentYear'] = parseInt(currentYear);
+ }
+
+ // Filter by current semester
+ if (currentSem && currentSem !== 'all') {
+ matchConditions['studentData.currentSem'] = parseInt(currentSem);
+ }
+
+ // Add match stage if there are conditions
+ if (Object.keys(matchConditions).length > 0) {
+ pipeline.push({ $match: matchConditions });
+ }
+
+ // Add sort, unwind, and project stages
+ pipeline.push(
+ { $sort: { created_at: -1, payment_date: -1 } },
+ { $unwind: { path: '$studentData', preserveNullAndEmptyArrays: true } }, // Safely unwind
+ {
+ $project: {
+ _id: 1,
+ // FIX: student_id object structured correctly for UI and populating data
+ student_id: {
+    _id: '$studentData._id',
+    full_name: { $ifNull: ['$studentData.full_name', '$studentData.name'] },
+    name: '$studentData.name',
+    admission_no: '$studentData.admission_no',
+    email: '$studentData.email',
+    session: '$studentData.session',
+    currentYear: '$studentData.currentYear',
+    currentSem: '$studentData.currentSem',
+    course_id: '$studentData.course_id'
+ },
+ fee_structure_id: 1,
+ installment_id: 1,
+ receipt_id: 1,
+ payment_date: 1,
+ amount: 1,
+ payment_mode: 1,
+ transaction_reference: 1,
+ bank_name: 1,
+ remarks: 1,
+ entered_by: 1,
+ verified_by: 1,
+ created_at: 1,
+ updated_at: 1
+ }
+ }
+ );
+ const payments = await StudentPayment.aggregate(pipeline);
+
+ res.status(200).json({
+ success: true,
+ count: payments.length,
+ data: payments,
+ });
+ } catch (error) {
+ console.error("Get Payments Controller Error:", error);
+ res.status(500).json({ success: false, message: error.message });
+ }
 };
 
 // GET PAYMENT BY ID
-export const getPaymentById = async (req, res) => {
-  try {
-    const payment = await StudentPayment.findById(req.params.id)
-      .populate("student_id", "full_name name admission_no")
-      .populate("fee_structure_id")
-      .populate("installment_id");
+export const getPaymentById = async (req, res) => { try {
+ const payment = await StudentPayment.findById(req.params.id)
+ .populate("student_id", "full_name name admission_no")
+ .populate("fee_structure_id")
+ .populate("installment_id");
 
-    if (!payment) {
-      return res.status(404).json({ success: false, message: "Payment not found" });
-    }
+ if (!payment) {
+ return res.status(404).json({ success: false, message: "Payment not found" });
+ }
 
-    res.status(200).json({ success: true, data: payment });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
+ res.status(200).json({ success: true, data: payment });
+} catch (error) {
+ res.status(500).json({ success: false, message: error.message });
+ }
 };
 
 // UPDATE PAYMENT
@@ -383,8 +360,6 @@ export const updatePayment = async (req, res) => {
     if (req.body.amount && Number(req.body.amount) !== oldPayment.amount) {
       const diff = Number(req.body.amount) - oldPayment.amount;
 
-      // WRONG: findByIdAndUpdate won't work for sub-document ID
-      // RIGHT: Use findOneAndUpdate with array filter
       const instDoc = await StudentFeeInstallment.findOne({ 'installments._id': oldPayment.installment_id });
       
       if (instDoc) {
@@ -408,6 +383,7 @@ export const updatePayment = async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
+
 // DELETE PAYMENT
 export const deletePayment = async (req, res) => {
   try {

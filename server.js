@@ -17,6 +17,7 @@ import courseRoutes from "./routes/courseRoutes.js";
 import auditLogRoutes from "./routes/auditLogRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import accessPermissionRoutes from "./routes/accessPermissionRoutes.js";
+import rolePermissionRoutes from "./routes/rolePermissionRoutes.js";
 import admissionRoutes from "./routes/admissionRoutes.js";
 import approvalRoutes from "./routes/approvalRoutes.js";
 import dashboardRoutes from "./routes/dashboardRoutes.js";
@@ -94,6 +95,7 @@ app.get("/", (req, res) => {
 // =================================
 app.use("/api/auth", authRoutes);
 app.use("/api/access-permissions", accessPermissionRoutes);
+app.use("/api/role-permissions", rolePermissionRoutes);
 app.use("/api/admissions", admissionRoutes);
 app.use("/api/students", studentRoutes);
 app.use("/api/student-fee-structures", studentFeeStructureRoutes);

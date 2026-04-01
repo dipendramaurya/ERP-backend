@@ -21,8 +21,8 @@ const ApprovalSchema = new Schema({
   module: {
     type: String,
     required: true,
-    // Added 'Payments' to match your UI
-    enum: ['Student', 'FeeLedger', 'Payment', 'Payments'], 
+    // Added support for source attribution approvals
+    enum: ['Student', 'FeeLedger', 'Payment', 'Payments', 'Source Attribution'], 
     default: 'Student'
   },
 
@@ -36,8 +36,8 @@ const ApprovalSchema = new Schema({
 
   // 5. Data Snapshot: Comparison of current state vs. the proposed changes
   payload: {
-    oldData: { type: Object }, // Current state
-    newData: { type: Object }  // Proposed state
+    type: Schema.Types.Mixed,
+    default: {}
   },
 
   // 6. Justification
@@ -50,7 +50,7 @@ const ApprovalSchema = new Schema({
   // --- NEW: Security Fields for OTP Verification ---
   approvalOTP: {
     type: String,
-    required: false // Sirf tab generate hoga jab request create hogi
+    required: false // OTP will only be generated for certain actions or roles
   },
 
   otpExpires: {

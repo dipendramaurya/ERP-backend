@@ -4,7 +4,7 @@ import {
     getAllApprovals,
     verifyAndExecuteApproval // Added this function to handle final OTP verification and action execution
 } from '../controllers/approvalController.js';
-import { protect, authorizeRoles } from '../middleware/authMiddleware.js';
+import { protect, authorizeRoles, authorizePermission } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
@@ -24,6 +24,6 @@ router.route('/')
  * OTP Verification & Action Execution Route
  * This endpoint is triggered when the user submits the OTP from the security modal
  */
-router.post('/verify', protect, verifyAndExecuteApproval);
+router.post('/verify', protect, authorizePermission("Approvals", "Final OTP Approval"), verifyAndExecuteApproval);
 
 export default router;

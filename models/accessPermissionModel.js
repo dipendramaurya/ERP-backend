@@ -15,7 +15,6 @@ const accessPermissionSchema = new mongoose.Schema(
           accessNames: [
             {
               name: { type: String, required: true },
-             
               permission: { 
                 type: String, 
                 enum: ["Yes", "No", "Request", "Request Only"], 
@@ -25,7 +24,6 @@ const accessPermissionSchema = new mongoose.Schema(
           ]
         }
       ],
-
       default: [
         {
           moduleName: "Dashboard",
@@ -36,7 +34,8 @@ const accessPermissionSchema = new mongoose.Schema(
           accessNames: [
             { name: "View Student Mobile", permission: "No" },
             { name: "View Student Email", permission: "No" },
-            { name: "Edit Student Details", permission: "No" }
+            { name: "Edit Student Details", permission: "No" },
+            { name: "Delete Student", permission: "No" } // Added Delete
           ]
         },
         {
@@ -51,7 +50,8 @@ const accessPermissionSchema = new mongoose.Schema(
           moduleName: "Fee Ledger",
           accessNames: [
             { name: "View Fee Ledger", permission: "No" },
-            { name: "Edit Fee Structure", permission: "No" }
+            { name: "Edit Fee Structure", permission: "No" },
+            { name: "Delete Fee Entry", permission: "No" } // Added Delete
           ]
         },
         {
@@ -59,7 +59,8 @@ const accessPermissionSchema = new mongoose.Schema(
           accessNames: [
             { name: "Record Payments", permission: "No" },
             { name: "Issue Fee Receipt", permission: "No" },
-            { name: "Reprint Receipt", permission: "No" }
+            { name: "Reprint Receipt", permission: "No" },
+            { name: "Delete Payment Record", permission: "No" } // Added Delete
           ]
         },
         {
