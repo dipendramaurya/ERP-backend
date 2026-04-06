@@ -17,7 +17,7 @@ const accessPermissionSchema = new mongoose.Schema(
               name: { type: String, required: true },
               permission: { 
                 type: String, 
-                enum: ["Yes", "No", "Request", "Request Only"], 
+                enum: ["Yes", "No", "Request", ], 
                 default: "No" 
               }
             }
@@ -35,6 +35,7 @@ const accessPermissionSchema = new mongoose.Schema(
             { name: "View Student Mobile", permission: "No" },
             { name: "View Student Email", permission: "No" },
             { name: "Edit Student Details", permission: "No" },
+            {name: "Promote Students", permission: "No" }, // Added Promote
             { name: "Delete Student", permission: "No" } // Added Delete
           ]
         },

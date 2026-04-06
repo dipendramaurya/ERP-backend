@@ -17,7 +17,7 @@ export const getFeeReminderTemplate = (studentName, amount, dueDate, daysLeft) =
       </div>
 
       <div style="padding: 30px; color: #334155; line-height: 1.6;">
-        <p style="font-size: 16px;">Dear <b>${studentName} / Parent</b>,</p>
+        <p style="font-size: 16px;">Dear <b>${studentName}</b>,</p>
         
     <p>We hope you are having a productive academic session. This is a <b>friendly reminder</b> regarding your upcoming fee installment. Please ensure the payment is cleared by the due date to maintain <b>uninterrupted access</b> to the student portal, library, and campus services.</p>
         <div style="background: #fff1f2; padding: 20px; border-left: 6px solid #e11d48; margin: 25px 0; border-radius: 4px;">

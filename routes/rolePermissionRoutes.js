@@ -3,13 +3,17 @@ import {
   getRolePermissions,
   updateRolePermissions
 } from "../controllers/roleController.js";
+import { protect } from "../middleware/authMiddleware.js"; 
 
 const router = express.Router();
 
-// GET /api/role-permissions - Fetch all role permission templates
+
+router.use(protect); 
+
+// GET /api/role-permissions
 router.get("/", getRolePermissions);
 
-// POST /api/role-permissions - Create or update a role permission template
+// POST /api/role-permissions
 router.post("/", updateRolePermissions);
 
 export default router;

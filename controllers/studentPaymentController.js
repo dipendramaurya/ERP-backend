@@ -17,8 +17,9 @@ export const createPayment = async (req, res) => {
     console.log('Request body:', { student_id, installment_id, amount, pending_payment_id });
     console.log('User:', req.user);
 
-    let savedPayment; // Declared variable outside to manage scope
+    let savedPayment; 
     let isUniformPaymentFlag = false; 
+
     // Check if this is from new pending payment system
     if (pending_payment_id) {
       console.log('Processing pending payment system...');
@@ -41,14 +42,14 @@ export const createPayment = async (req, res) => {
         newStatus = 'partial';
       }
       
-      const updatedPendingPayment = await PendingPayment.findByIdAndUpdate(
+      await PendingPayment.findByIdAndUpdate(
         pending_payment_id,
         {
           due_amount: Math.max(0, remainingAmount),
           status: newStatus,
           updated_at: new Date()
         },
-        { new: true }
+        { returnDocument: 'after' } // Updated from 'new: true' for deprecation warning
       );
       
       const payment = new StudentPayment({
@@ -66,7 +67,6 @@ export const createPayment = async (req, res) => {
       savedPayment = await payment.save();
       console.log('Payment saved (Pending System):', savedPayment);
 
-      // Audit log
       createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Admin",
@@ -88,7 +88,7 @@ export const createPayment = async (req, res) => {
         await StudentFeeStructure.findByIdAndUpdate(
           feeStructure._id,
           { isUniformFeesPaid: true },
-          { new: true }
+          { returnDocument: 'after' }
         );
         
         const payment = new StudentPayment({
@@ -139,7 +139,7 @@ export const createPayment = async (req, res) => {
                   'installments.$.status': newStatus
                 }
               },
-              { new: true }
+              { returnDocument: 'after' }
             );
           }
         }
@@ -155,7 +155,7 @@ export const createPayment = async (req, res) => {
     }
 
     // ============================================================
-    // AUTO-SEND RECEIPT EMAIL WITH PDF ATTACHMENT (COMMON LOGIC)
+    // AUTO-SEND RECEIPT EMAIL WITH PDF ATTACHMENT (PROFESSIONAL BCC)
     // ============================================================
     if (savedPayment) {
       try {
@@ -169,6 +169,11 @@ export const createPayment = async (req, res) => {
         if (fullPaymentInfo?.student_id?.email) {
           const studentEmail = fullPaymentInfo.student_id.email;
           const studentName = fullPaymentInfo.student_id.full_name || fullPaymentInfo.student_id.name;
+
+          // --- FIXED BCC LOGIC ---
+          const ACCOUNTS_HEAD_EMAIL = process.env.ACCOUNTS_HEAD_EMAIL || "accounts@lbs.com";
+          console.log(`🧾 Sending Professional Receipt to Student: ${studentEmail}`);
+          // -----------------------
 
           const receiptDataForPDF = {
             ...fullPaymentInfo._doc,
@@ -186,8 +191,10 @@ export const createPayment = async (req, res) => {
 
           const pdfBuffer = await generateReceiptBuffer(receiptDataForPDF);
 
+          // Using BCC ensures student doesn't see Accounts Head email
           await sendEmailWithAttachment({
-            to: studentEmail,
+            to: studentEmail,           // Visible to student
+            bcc: ACCOUNTS_HEAD_EMAIL,   // Hidden copy for Accounts Head
             subject: `Payment Receipt - LBS Admissions (#${savedPayment._id.toString().slice(-6)})`,
             content: `
               <div style="font-family: Arial, sans-serif; max-width: 600px; padding: 20px; border: 1px solid #eee;">
@@ -203,14 +210,12 @@ export const createPayment = async (req, res) => {
               filename: `Receipt_${fullPaymentInfo.student_id.admission_no || 'Student'}.pdf`
             }
           });
-          console.log(`Receipt successfully sent to: ${studentEmail}`);
+          console.log(`✅ Receipt successfully sent (BCC Mode Active)`);
         }
       } catch (automationError) {
         console.error("Automation Error (PDF/Email):", automationError.message);
-        // Payment saved successfully; returning response even if email fails
       }
 
-      // Final Response
       return res.status(201).json({
         success: true,
         message: "Payment recorded and receipt sent successfully",
@@ -230,12 +235,8 @@ export const getPayments = async (req, res) => {
  const { search, course, session, currentYear, currentSem } = req.query;
  
  console.log('=== PAYMENT FILTER DEBUG ===');
- console.log('Query parameters:', { search, course, session, currentYear, currentSem });
  
- // Build aggregation pipeline for filtering
  let pipeline = [];
- 
- // Lookup stage to populate student data
  pipeline.push({
  $lookup: {
  from: 'students',
@@ -245,53 +246,37 @@ export const getPayments = async (req, res) => {
  }
  });
 
- // Build match conditions
  let matchConditions = {};
- 
- // Search by student name (case-insensitive)
  if (search && search.trim()) {
  matchConditions['studentData.full_name'] = { $regex: search.trim(), $options: 'i' };
- console.log('Added search condition:', matchConditions);
  }
  
- // Filter by course - with ObjectId validation
  if (course && course !== 'all' && mongoose.Types.ObjectId.isValid(course)) {
- try {
- const courseIdObj = new mongoose.Types.ObjectId(course);
- matchConditions['studentData.course_id'] = courseIdObj;
- } catch (error) {
- console.log('ObjectId conversion error:', error.message);
- }
+ matchConditions['studentData.course_id'] = new mongoose.Types.ObjectId(course);
  }
  
- // Filter by session
  if (session && session !== 'all') {
  matchConditions['studentData.session'] = session;
  }
  
- // Filter by current year
  if (currentYear && currentYear !== 'all') {
  matchConditions['studentData.currentYear'] = parseInt(currentYear);
  }
 
- // Filter by current semester
  if (currentSem && currentSem !== 'all') {
  matchConditions['studentData.currentSem'] = parseInt(currentSem);
  }
 
- // Add match stage if there are conditions
  if (Object.keys(matchConditions).length > 0) {
  pipeline.push({ $match: matchConditions });
  }
 
- // Add sort, unwind, and project stages
  pipeline.push(
  { $sort: { created_at: -1, payment_date: -1 } },
- { $unwind: { path: '$studentData', preserveNullAndEmptyArrays: true } }, // Safely unwind
+ { $unwind: { path: '$studentData', preserveNullAndEmptyArrays: true } },
  {
  $project: {
  _id: 1,
- // FIX: student_id object structured correctly for UI and populating data
  student_id: {
     _id: '$studentData._id',
     full_name: { $ifNull: ['$studentData.full_name', '$studentData.name'] },
@@ -355,7 +340,7 @@ export const updatePayment = async (req, res) => {
     const oldPayment = await StudentPayment.findById(req.params.id);
     if (!oldPayment) return res.status(404).json({ success: false, message: "Payment not found" });
 
-    const updatedPayment = await StudentPayment.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const updatedPayment = await StudentPayment.findByIdAndUpdate(req.params.id, req.body, { returnDocument: 'after' });
 
     if (req.body.amount && Number(req.body.amount) !== oldPayment.amount) {
       const diff = Number(req.body.amount) - oldPayment.amount;
@@ -374,7 +359,8 @@ export const updatePayment = async (req, res) => {
               'installments.$.amount_paid': newPaid, 
               'installments.$.balance_amount': newBal, 
               'installments.$.status': newStatus 
-          } }
+          } },
+          { returnDocument: 'after' }
         );
       }
     }
@@ -405,7 +391,8 @@ export const deletePayment = async (req, res) => {
               'installments.$.amount_paid': newPaid, 
               'installments.$.balance_amount': newBal, 
               'installments.$.status': newStatus 
-          } }
+          } },
+          { returnDocument: 'after' }
         );
       }
     }

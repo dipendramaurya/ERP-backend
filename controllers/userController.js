@@ -3,6 +3,7 @@ import User from "../models/userModel.js";
 import AccessPermission from "../models/accessPermissionModel.js";
 import { createAuditLog } from "../services/auditLogService.js";
 import { getMappedPermissionsByRole } from "./accessPermissionController.js";
+import bcrypt from "bcryptjs"; // Bcrypt import karein
 
 // GET ALL USERS
 export const getUsers = async (req, res) => {
@@ -50,26 +51,29 @@ export const createUser = async (req, res) => {
       return res.status(400).json({ success: false, message: "User with this email already exists" });
     }
 
-    // Create new user
+    // ============================================================
+    // PASSWORD HASHING (Added)
+    // ============================================================
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    // Create new user with Hashed Password
     const user = new User({
       name,
       email,
       phoneNumber,
-      password, // Password will be hashed by pre-save hook
+      password: hashedPassword, 
       role,
     });
 
     const savedUser = await user.save();
 
-    // ============================================================
-    // Auto access permission logic (Added)
-    // ============================================================
+    // Auto access permission logic
     const defaultPermissions = getMappedPermissionsByRole(role);
     await AccessPermission.create({
       userId: savedUser._id,
       accessGranted: defaultPermissions,
     });
-    // ============================================================
 
     // Remove sensitive fields from response
     const userResponse = savedUser.toObject();
@@ -102,13 +106,11 @@ export const updateUser = async (req, res) => {
     const { name, email, phoneNumber, password, role } = req.body;
     const userId = req.params.id;
 
-    // Find existing user
     const existingUser = await User.findById(userId);
     if (!existingUser) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    // Check if email is being changed and if it already exists
     if (email && email !== existingUser.email) {
       const emailExists = await User.findOne({ email, _id: { $ne: userId } });
       if (emailExists) {
@@ -116,21 +118,26 @@ export const updateUser = async (req, res) => {
       }
     }
 
-    // Prepare update data
     const updateData = {};
     if (name !== undefined) updateData.name = name;
     if (email !== undefined) updateData.email = email;
     if (phoneNumber !== undefined) updateData.phoneNumber = phoneNumber;
-    if (password !== undefined && password.trim() !== "") updateData.password = password; // Only update if password is provided
     if (role !== undefined) updateData.role = role;
 
-    // Update user
+    // ============================================================
+    // PASSWORD UPDATE HASHING (Added)
+    // ============================================================
+    if (password !== undefined && password.trim() !== "") {
+      const salt = await bcrypt.genSalt(10);
+      updateData.password = await bcrypt.hash(password, salt);
+    }
+
     const updatedUser = await User.findByIdAndUpdate(userId, updateData, {
       new: true,
       runValidators: true,
     }).select("-password -otp -__v");
 
-    // Audit log
+    // Audit log logic
     const changes = [];
     if (name !== undefined && name !== existingUser.name) changes.push(`name: ${existingUser.name} → ${name}`);
     if (email !== undefined && email !== existingUser.email) changes.push(`email: ${existingUser.email} → ${email}`);
@@ -160,24 +167,18 @@ export const deleteUser = async (req, res) => {
   try {
     const userId = req.params.id;
 
-    // Find user before deletion
     const user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    // Prevent self-deletion
     if (userId === req.user._id.toString()) {
       return res.status(400).json({ success: false, message: "You cannot delete your own account" });
     }
 
-    // 1. Delete user
     await User.findByIdAndDelete(userId);
-
-    // 2. DELETE ASSOCIATED PERMISSIONS (LOGIC ADDED)
     await AccessPermission.deleteOne({ userId });
 
-    // Audit log
     createAuditLog({
       userId: req.user._id,
       userName: req.user.name || "Admin",

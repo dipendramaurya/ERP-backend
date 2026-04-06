@@ -1,13 +1,26 @@
 import RolePermission from "../models/rolePermissionModel.js";
 import User from "../models/userModel.js";
 import AccessPermission from "../models/accessPermissionModel.js";
+import { createAuditLog } from "../services/auditLogService.js"; // Import Audit Log Service
+
+// Helper for logging actions to keep code clean
+const logAction = async (data) => {
+  try {
+    await createAuditLog(data);
+  } catch (err) {
+    console.error(`Audit Log Failed [${data.actionPerformed}]:`, err.message);
+  }
+};
 
 export const getMappedPermissionsByRole = (role) => {
     const normalizedRole = String(role || "").trim().toLowerCase();
-    const isMgmt = normalizedRole === "management" || normalizedRole === "admin";
-    const isDir = normalizedRole === "director / principal" || normalizedRole === "director" || normalizedRole === "principal";
-    const isAcc = normalizedRole === "accounts head" || normalizedRole === "accountshead";
-    const isAdm = normalizedRole === "admissions head" || normalizedRole === "admissionhead" || normalizedRole === "admission";
+    
+    // Admin Identification
+    const isAdmin = normalizedRole === "admin";
+    const isMgmt = normalizedRole === "management" || isAdmin;
+    const isDir = ["director / principal", "director", "principal"].includes(normalizedRole) || isAdmin;
+    const isAcc = ["accounts head", "accountshead"].includes(normalizedRole) || isAdmin;
+    const isAdm = ["admissions head", "admissionhead", "admission"].includes(normalizedRole) || isAdmin;
 
     return [
         {
@@ -20,14 +33,15 @@ export const getMappedPermissionsByRole = (role) => {
                 { name: "View Student Mobile", permission: isMgmt ? "Yes" : "No" },
                 { name: "View Student Email", permission: isMgmt ? "Yes" : "No" },
                 { name: "Edit Student Details", permission: isMgmt ? "Yes" : "No" },
-                { name: "Delete Student", permission: isMgmt ? "Yes" : "No" } // Added Delete
+                { name: "Promote Students", permission: (isAdmin || isDir) ? "Yes" : "No" },
+                { name: "Delete Student", permission: isAdmin ? "Yes" : "No" }
             ]
         },
         {
             moduleName: "Source Attribution",
             accessNames: [
                 { name: "View Source Attribution", permission: "Yes" },
-                { name: "Edit Source Attribution", permission: isMgmt ? "Yes" : (isAdm ? "Request Only" : "No") },
+                { name: "Edit Source Attribution", permission: isMgmt ? "Yes" : (isAdm ? "Request" : "No") },
                 { name: "Resolve Attribution Conflict", permission: (isMgmt || isDir) ? "Yes" : "No" }
             ]
         },
@@ -36,7 +50,7 @@ export const getMappedPermissionsByRole = (role) => {
             accessNames: [
                 { name: "View Fee Ledger", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
                 { name: "Edit Fee Structure", permission: isMgmt ? "Yes" : "Request" },
-                { name: "Delete Fee Entry", permission: isMgmt ? "Yes" : "Request" } // Added Delete
+                { name: "Delete Fee Entry", permission: isAdmin ? "Yes" : "Request" }
             ]
         },
         {
@@ -45,7 +59,7 @@ export const getMappedPermissionsByRole = (role) => {
                 { name: "Record Payments", permission: (isMgmt || isAcc) ? "Yes" : "No" },
                 { name: "Issue Fee Receipt", permission: (isMgmt || isAcc) ? "Yes" : "No" },
                 { name: "Reprint Receipt", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
-                { name: "Delete Payment Record", permission: isMgmt ? "Yes" : "Request" } // Added Delete
+                { name: "Delete Payment Record", permission: isAdmin ? "Yes" : "Request" }
             ]
         },
         {
@@ -61,7 +75,7 @@ export const getMappedPermissionsByRole = (role) => {
             accessNames: [{ name: "Send Manual Reminder", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" }]
         },
         {
-            moduleName: "Approvals",
+             moduleName: "Approvals",
             accessNames: [
                 { name: "Approve Receipt Correction", permission: (isMgmt || isDir) ? "Yes" : "No" },
                 { name: "Approve Incentive", permission: (isMgmt || isDir) ? "Yes" : "No" },
@@ -70,16 +84,26 @@ export const getMappedPermissionsByRole = (role) => {
             ]
         },
         {
-            moduleName: "User Management",
+            // Sidebar Item: Role Permissions
+            moduleName: "Role Permissions",
             accessNames: [
-                { name: "View Incentive Module", permission: (isMgmt || isDir) ? "Yes" : "No" },
-                { name: "Request Record Change", permission: "Yes" },
-                { name: "Delete Records", permission: "Request" }
+                { name: "View Role Permissions", permission: isAdmin  ? "Yes" : "No" },
+                { name: "Edit Role Permissions", permission: isAdmin ? "Yes" : "No" }
             ]
         },
         {
+            // Sidebar Item: User Management
+            moduleName: "User Management",
+            accessNames: [
+                { name: "View User Management", permission: (isAdmin || isDir) ? "Yes" : "No" },
+                { name: "Create/Edit User", permission: isAdmin ? "Yes" : "No" },
+                { name: "Delete User", permission: isAdmin ? "Yes" : "No" }
+            ]
+        },
+        {
+            // Sidebar Item: Audit Logs
             moduleName: "Audit Logs",
-            accessNames: [{ name: "View Audit Logs", permission: (isMgmt || isDir) ? "Yes" : "No" }]
+            accessNames: [{ name: "View Audit Logs", permission: (isAdmin || isDir) ? "Yes" : "No" }]
         }
     ];
 };
@@ -88,6 +112,16 @@ export const getMappedPermissionsByRole = (role) => {
 export const getRolePermissions = async (req, res) => {
   try {
     const roles = await RolePermission.find();
+
+    // Log the view action (Optional, but good for tracking who is checking permissions)
+    await logAction({
+      userId: req.user?._id,
+      userName: req.user?.name,
+      moduleName: "Role Permissions",
+      actionPerformed: "Fetched all role permissions",
+      ipAddress: req.ip,
+    });
+
     res.status(200).json({ success: true, data: roles });
   } catch (error) {
     console.error(error);
@@ -129,6 +163,16 @@ export const updateRolePermissions = async (req, res) => {
 
       await AccessPermission.bulkWrite(bulkOps);
     }
+
+    // AUDIT LOG: Permissions update hone par log create karein
+    await logAction({
+      userId: req.user?._id,
+      userName: req.user?.name,
+      moduleName: "Role Permissions",
+      actionPerformed: `Updated permissions for role: ${roleName}`,
+      ipAddress: req.ip,
+      details: { affectedUsers: matchedUserIds.length } // Extra context
+    });
 
     res.status(200).json({
       success: true,

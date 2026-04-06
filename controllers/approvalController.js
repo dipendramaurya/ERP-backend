@@ -1,4 +1,5 @@
 import Approval from '../models/approvalModel.js';
+import User from '../models/userModel.js'; // Added User model import
 import { createAuditLog } from "../services/auditLogService.js";
 import { sendEmail } from "../config/brevo.js";
 import StudentPayment from "../models/studentPaymentModel.js";
@@ -6,7 +7,7 @@ import Student from "../models/studentModel.js";
 import StudentSourceAttribution from "../models/studentSourceAttributionModel.js";
 
 /**
- * @desc    Create a new approval request & Send OTP via Brevo
+ * @desc    Create a new approval request & Send OTP to ADMIN via Brevo
  * @route   POST /api/approvals
  */
 export const createApprovalRequest = async (req, res) => {
@@ -24,6 +25,17 @@ export const createApprovalRequest = async (req, res) => {
             return res.status(400).json({ 
                 success: false, 
                 message: "Please select at least one student." 
+            });
+        }
+
+        // --- FETCH ADMIN DETAILS ---
+        // Specifically finding the user with role 'Admin'
+        const adminUser = await User.findOne({ role: 'Admin' });
+
+        if (!adminUser) {
+            return res.status(404).json({
+                success: false,
+                message: "System Administrator not found. Cannot process approval."
             });
         }
 
@@ -45,29 +57,35 @@ export const createApprovalRequest = async (req, res) => {
 
         const savedRequest = await newRequest.save();
 
-        // --- SEND EMAIL NOTIFICATION VIA BREVO ---
-        const emailSubject = `Approval Required: ${actionType} - LBS ERP`;
-        const requesterName = req.user.name || "Administrator";
+        // --- SEND EMAIL NOTIFICATION TO ADMIN VIA BREVO ---
+        const emailSubject = `🚨 Approval Required: ${actionType} - LBS ERP`;
+        const requesterName = req.user.name || "Staff Member";
         
         const emailHtml = `
             <div style="font-family: sans-serif; padding: 20px; color: #333; border: 1px solid #ddd; border-radius: 8px;">
-                <h2 style="color: #d9534f;">LBS Admissions ERP - Security</h2>
-                <p>Hello <strong>${requesterName}</strong>,</p>
-                <p>A request has been initiated for <strong>${actionType}</strong> in the <strong>${module}</strong> module.</p>
+                <h2 style="color: #d9534f;">LBS Admissions ERP - Security Authorization</h2>
+                <p>Hello <strong>${adminUser.name}</strong>,</p>
+                <p>A sensitive request has been initiated by <strong>${requesterName}</strong>.</p>
+                
                 <div style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #d9534f; margin: 20px 0;">
-                    <p style="margin: 0;"><strong>Reason:</strong> ${reason}</p>
+                    <p style="margin: 5px 0;"><strong>Module:</strong> ${module}</p>
+                    <p style="margin: 5px 0;"><strong>Action:</strong> ${actionType}</p>
+                    <p style="margin: 5px 0;"><strong>Reason:</strong> ${reason}</p>
                 </div>
-                <p>Your One-Time Password (OTP) for this approval is:</p>
-                <h1 style="background: #eee; padding: 10px; display: inline-block; letter-spacing: 5px; color: #333;">${otp}</h1>
+                
+                <p>Please provide the following OTP to the requester if you approve of this action:</p>
+                <h1 style="background: #333; color: #fff; padding: 10px; display: inline-block; letter-spacing: 5px; border-radius: 4px;">${otp}</h1>
+                
                 <p style="font-size: 0.9em; color: #666;">This OTP will expire in 10 minutes.</p>
                 <hr style="border: 0; border-top: 1px solid #eee;" />
-                <p style="font-size: 0.8em;">Security Alert: If you didn't request this, please secure your account.</p>
+                <p style="font-size: 0.8em; color: #999;">Security Alert: This is a restricted system action. Authorized personnel only.</p>
             </div>
         `;
 
         try {
-            await sendEmail(req.user.email, emailSubject, emailHtml);
-            console.log(`[Email] OTP sent successfully to: ${req.user.email}`);
+            // OTP is sent to adminUser.email instead of req.user.email
+            await sendEmail(adminUser.email, emailSubject, emailHtml);
+            console.log(`[Email] OTP sent to ADMIN: ${adminUser.email}`);
         } catch (mailErr) {
             console.error("<<<< ERROR: BREVO EMAIL FAILED >>>>", mailErr.message);
         }
@@ -78,7 +96,7 @@ export const createApprovalRequest = async (req, res) => {
                 userId: req.user._id,
                 userName: req.user.name, 
                 moduleName: "Approvals",
-                actionPerformed: `New ${actionType} request initiated for ${module}. OTP sent.`,
+                actionPerformed: `New ${actionType} request initiated for ${module}. OTP sent to Admin.`,
                 ipAddress: req.ip,
             });
         } catch (err) {
@@ -87,7 +105,7 @@ export const createApprovalRequest = async (req, res) => {
 
         res.status(201).json({ 
             success: true, 
-            message: 'Approval request submitted. Please check your email for OTP.',
+            message: 'Approval request submitted. OTP has been sent to the Administrator.',
             approvalId: savedRequest._id 
         });
     } catch (error) {
@@ -97,7 +115,7 @@ export const createApprovalRequest = async (req, res) => {
 };
 
 /**
- * @desc    Verify OTP & Execute Action (Includes DELETE & UPDATE logic)
+ * @desc    Verify OTP & Execute Action
  * @route   POST /api/approvals/verify
  */
 export const verifyAndExecuteApproval = async (req, res) => {
@@ -113,7 +131,7 @@ export const verifyAndExecuteApproval = async (req, res) => {
         let executionMessage = "Action approved successfully.";
         const normalizedModule = request.module?.toLowerCase();
 
-        // --- PAYLOAD CLEANING: Use only changed values from newData, comparing against oldData ---
+        // --- PAYLOAD CLEANING ---
         const rawData = request.payload?.newData || request.payload;
         const oldData = request.payload?.oldData || {};
         const cleanedFields = {};
@@ -140,81 +158,45 @@ export const verifyAndExecuteApproval = async (req, res) => {
         // --- DYNAMIC EXECUTION ---
         let entityId = null;
 
-        // 1. Case: DELETE/UPDATE PAYMENT
+        // 1. PAYMENT CASE
         if (normalizedModule === 'payment' || normalizedModule === 'payments') {
             const paymentId = request.payload?.paymentId || request.payload?.oldData?.paymentId || request.payload?.oldData?._id || request.payload?.newData?.paymentId || request.payload?.newData?._id;
             entityId = paymentId;
             
-            if (!paymentId) {
-                return res.status(400).json({ success: false, message: "Payment id is missing for this request." });
-            }
+            if (!paymentId) return res.status(400).json({ success: false, message: "Payment id is missing." });
 
             if (request.actionType === 'DELETE') {
-                const deletedPayment = await StudentPayment.findByIdAndDelete(paymentId);
-                if (!deletedPayment) {
-                    return res.status(404).json({ success: false, message: "Payment record not found." });
-                }
+                await StudentPayment.findByIdAndDelete(paymentId);
                 executionMessage = "Payment record deleted successfully.";
             } else if (request.actionType === 'UPDATE') {
-                if (Object.keys(cleanedFields).length === 0) {
-                    return res.status(400).json({ success: false, message: "No valid fields were provided for updating the payment." });
-                }
-                const updatedPayment = await StudentPayment.findByIdAndUpdate(paymentId, { $set: cleanedFields }, { new: true, runValidators: true });
-                if (!updatedPayment) {
-                    return res.status(404).json({ success: false, message: "Payment record not found." });
-                }
+                await StudentPayment.findByIdAndUpdate(paymentId, { $set: cleanedFields });
                 executionMessage = "Payment record updated successfully.";
             }
         }
 
-        // 2. Case: UPDATE SOURCE ATTRIBUTION
+        // 2. SOURCE ATTRIBUTION CASE
         if (normalizedModule === 'source attribution') {
             const attributionId = request.payload?.sourceAttributionId || request.payload?.oldData?.sourceAttributionId || request.payload?.newData?.sourceAttributionId;
             entityId = attributionId;
 
-            if (!attributionId) {
-                return res.status(400).json({ success: false, message: "Source attribution id is missing for this request." });
-            }
+            if (!attributionId) return res.status(400).json({ success: false, message: "Source attribution id is missing." });
 
-            if (request.actionType !== 'UPDATE') {
-                return res.status(400).json({ success: false, message: "Only update requests are supported for Source Attribution." });
-            }
-
-            if (Object.keys(cleanedFields).length === 0) {
-                return res.status(400).json({ success: false, message: "No valid fields were provided for updating the source attribution." });
-            }
-
-            const updatedAttribution = await StudentSourceAttribution.findByIdAndUpdate(attributionId, { $set: cleanedFields }, { new: true, runValidators: true });
-            if (!updatedAttribution) {
-                return res.status(404).json({ success: false, message: "Source attribution record not found." });
-            }
-
+            await StudentSourceAttribution.findByIdAndUpdate(attributionId, { $set: cleanedFields });
             executionMessage = "Source attribution updated successfully.";
         }
 
-        // 3. Case: DELETE/UPDATE STUDENT 
+        // 3. STUDENT CASE
         if (normalizedModule === 'student' || normalizedModule === 'students') {
             const studentId = request.payload?.studentId || request.targetStudents?.[0];
             entityId = studentId;
 
-            if (!studentId) {
-                return res.status(400).json({ success: false, message: "Student id is missing for this request." });
-            }
+            if (!studentId) return res.status(400).json({ success: false, message: "Student id is missing." });
 
             if (request.actionType === 'DELETE') {
-                const deletedStudent = await Student.findByIdAndDelete(studentId);
-                if (!deletedStudent) {
-                    return res.status(404).json({ success: false, message: "Student record not found." });
-                }
+                await Student.findByIdAndDelete(studentId);
                 executionMessage = "Student record deleted successfully.";
             } else if (request.actionType === 'UPDATE') {
-                if (Object.keys(cleanedFields).length === 0) {
-                    return res.status(400).json({ success: false, message: "No valid fields were provided for updating the student." });
-                }
-                const updatedStudent = await Student.findByIdAndUpdate(studentId, { $set: cleanedFields }, { new: true, runValidators: true });
-                if (!updatedStudent) {
-                    return res.status(404).json({ success: false, message: "Student record not found." });
-                }
+                await Student.findByIdAndUpdate(studentId, { $set: cleanedFields });
                 executionMessage = "Student details updated successfully.";
             }
         }
@@ -237,7 +219,7 @@ export const verifyAndExecuteApproval = async (req, res) => {
         res.status(200).json({ 
             success: true, 
             message: executionMessage,
-            entityId: request.payload?.studentId || request.payload?.paymentId 
+            entityId: entityId 
         });
 
     } catch (error) {
@@ -248,7 +230,6 @@ export const verifyAndExecuteApproval = async (req, res) => {
 
 /**
  * @desc    Fetch all approval requests for history
- * @route   GET /api/approvals
  */
 export const getAllApprovals = async (req, res) => {
     try {

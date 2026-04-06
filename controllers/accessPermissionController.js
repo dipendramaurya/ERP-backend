@@ -19,6 +19,7 @@ export const getMappedPermissionsByRole = (role) => {
                 { name: "View Student Mobile", permission: isMgmt ? "Yes" : "No" },
                 { name: "View Student Email", permission: isMgmt ? "Yes" : "No" },
                 { name: "Edit Student Details", permission: isMgmt ? "Yes" : "No" },
+                { name: "Promote Students", permission: (isAdmin || isMgmt) ? "Yes" : "No" },
                 { name: "Delete Student", permission: isMgmt ? "Yes" : "No" } // Added Delete
             ]
         },
@@ -26,7 +27,7 @@ export const getMappedPermissionsByRole = (role) => {
             moduleName: "Source Attribution",
             accessNames: [
                 { name: "View Source Attribution", permission: "Yes" },
-                { name: "Edit Source Attribution", permission: isMgmt ? "Yes" : (isAdm ? "Request Only" : "No") },
+                { name: "Edit Source Attribution", permission: isMgmt ? "Yes" : (isAdm ? "Request " : "No") },
                 { name: "Resolve Attribution Conflict", permission: (isMgmt || isDir) ? "Yes" : "No" }
             ]
         },

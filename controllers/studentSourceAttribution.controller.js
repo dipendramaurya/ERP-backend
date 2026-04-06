@@ -1,7 +1,7 @@
 import StudentSourceAttribution from "../models/studentSourceAttributionModel.js";
 import { createAuditLog } from "../services/auditLogService.js";
 
-// 1. Fetch all unique primary source names
+// 1. Fetch all unique primary source names (No pagination needed for dropdowns)
 export const getUniqueSources = async (req, res) => {
   try {
     const sources = await StudentSourceAttribution.distinct("primary_source");
@@ -52,20 +52,26 @@ export const getTopFiveSources = async (req, res) => {
   }
 };
 
-// 5. List all students with their attribution data (with filtering support)
+// 5. List all students with their attribution data (WITH PAGINATION & FILTERING)
 export const getAllStudentsWithSource = async (req, res) => {
   try {
-    const { search, source, course } = req.query;
+    const { 
+      search, 
+      source, 
+      course, 
+      page = 1, 
+      limit = 10 
+    } = req.query;
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
     
     // Build filter object
     let filter = {};
     
-    // Filter by source (primary_source)
     if (source && source !== 'all') {
       filter.primary_source = source;
     }
     
-    // Search by source name (case-insensitive partial match)
     if (search && search.trim()) {
       filter.primary_source = { 
         $regex: search.trim(), 
@@ -73,28 +79,36 @@ export const getAllStudentsWithSource = async (req, res) => {
       };
     }
     
-    // Build the query
-    let query = StudentSourceAttribution.find(filter);
-    
-    // If course filter is provided, we need to join with student data
+    // Dynamic Query for population
+    let queryOptions = {
+      path: 'student_id',
+      select: 'full_name email mobile admission_no course_id'
+    };
+
     if (course && course !== 'all') {
-      query = query.populate({
-        path: 'student_id',
-        match: { course_id: course },
-        select: 'full_name email mobile admission_no course_id'
-      });
-    } else {
-      query = query.populate("student_id", "full_name email mobile admission_no");
+      queryOptions.match = { course_id: course };
     }
-    
-    const data = await query.sort({ createdAt: -1 });
-    
-    // Filter out null student_id results when course filter doesn't match
-    const filteredData = course && course !== 'all' 
-      ? data.filter(item => item.student_id !== null)
-      : data;
-    
-    res.status(200).json({ success: true, data: filteredData });
+
+    // Execute query with pagination
+    let data = await StudentSourceAttribution.find(filter)
+      .populate(queryOptions)
+      .sort({ createdAt: -1 });
+
+    // Filter out null student_id (if course filter was applied)
+    let filteredData = data.filter(item => item.student_id !== null);
+
+    // Manual pagination after filtering nulls (since $match in populate doesn't reduce parent docs)
+    const total = filteredData.length;
+    const paginatedData = filteredData.slice(skip, skip + parseInt(limit));
+
+    res.status(200).json({ 
+      success: true, 
+      count: paginatedData.length,
+      total,
+      page: parseInt(page),
+      pages: Math.ceil(total / parseInt(limit)),
+      data: paginatedData 
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -105,7 +119,6 @@ export const getStudentsBySource = async (req, res) => {
   try {
     const { sourceName } = req.params;
     const students = await StudentSourceAttribution.find({ primary_source: sourceName })
-      // FIX: Added specific fields for consistency
       .populate("student_id", "full_name email mobile admission_no");
     res.status(200).json({ success: true, data: students });
   } catch (error) {
@@ -115,20 +128,35 @@ export const getStudentsBySource = async (req, res) => {
 
 // --- Conflict Controllers ---
 
-// 7. Get students with source conflicts (For Resolve Table)
+// 7. Get students with source conflicts (With Pagination)
 export const getSourceDifference = async (req, res) => {
   try {
-    const mismatches = await StudentSourceAttribution.find({
+    const { page = 1, limit = 10 } = req.query;
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+
+    const conflictFilter = {
       is_locked: false, 
       $and: [
         { secondary_source: { $exists: true, $ne: null } },
         { $expr: { $ne: ["$primary_source", "$secondary_source"] } }
       ]
-    })
-    // FIX: Added explicit populate for full_name
-    .populate("student_id", "full_name email admission_no");
+    };
+
+    const mismatches = await StudentSourceAttribution.find(conflictFilter)
+      .populate("student_id", "full_name email admission_no")
+      .skip(skip)
+      .limit(parseInt(limit))
+      .sort({ createdAt: -1 });
+
+    const total = await StudentSourceAttribution.countDocuments(conflictFilter);
     
-    res.status(200).json({ success: true, data: mismatches });
+    res.status(200).json({ 
+      success: true, 
+      total,
+      page: parseInt(page),
+      pages: Math.ceil(total / parseInt(limit)),
+      data: mismatches 
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -150,9 +178,7 @@ export const getConflictCount = async (req, res) => {
   }
 };
 
-/**
- * 9. Conflict Resolution (POST Logic)
- */
+// 9. Conflict Resolution
 export const getConflictAttribution = async (req, res) => {
   try {
     const { 
@@ -171,27 +197,27 @@ export const getConflictAttribution = async (req, res) => {
         attribution_status: "finalized",
         is_locked: true, 
         locked_at: new Date(),
-        finalized_by: req.user?._id, // Added optional chaining for safety
+        finalized_by: req.user?._id,
         finalized_at: new Date()
       },
       { new: true }
-    ).populate("student_id", "full_name admission_no"); // Populating so frontend gets fresh data
+    ).populate("student_id", "full_name admission_no");
 
     if (!updatedRecord) {
       return res.status(404).json({ success: false, message: "Attribution record not found" });
     }
 
-    await createAuditLog({
+    createAuditLog({
       userId: req.user?._id,
       userName: req.user?.name,
       moduleName: "Source Attribution",
-      actionPerformed: `Resolved source attribution conflict for ${updatedRecord.student_id?.full_name || 'student'} (${updatedRecord._id})`,
+      actionPerformed: `Resolved source attribution conflict for ${updatedRecord.student_id?.full_name || 'student'}`,
       ipAddress: req.ip,
-    });
+    }).catch(err => console.error("Audit log failed:", err.message));
 
     res.status(200).json({ 
       success: true, 
-      message: "Conflict resolved and source locked successfully",
+      message: "Conflict resolved successfully",
       data: updatedRecord 
     });
   } catch (error) {

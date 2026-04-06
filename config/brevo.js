@@ -11,12 +11,10 @@ const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi();
 
 /**
  * 1. Simple Email (For Reminders)
- * Support single or multiple comma-separated emails
  */
-export const sendEmail = async (toEmail, subject, htmlContent) => {
-  // Convert comma-separated string to Brevo's array format
+export const sendEmail = async (toEmail, subject, htmlContent, bccEmail = null) => {
   const recipients = toEmail.split(',').map(email => ({ email: email.trim() }));
-
+  
   const sendSmtpEmail = {
     to: recipients,
     sender: { email: process.env.BREVO_SENDER_EMAIL, name: "LBS ERP" },
@@ -24,14 +22,19 @@ export const sendEmail = async (toEmail, subject, htmlContent) => {
     htmlContent: htmlContent,
   };
 
+ 
+  if (bccEmail) {
+    sendSmtpEmail.bcc = bccEmail.split(',').map(email => ({ email: email.trim() }));
+  }
+
   return apiInstance.sendTransacEmail(sendSmtpEmail);
 };
 
 /**
  * 2. Email with Attachment (For Receipts)
- * Expects: { to, subject, content, attachment: { content, filename } }
+ * Support BCC for privacy
  */
-export const sendEmailWithAttachment = async ({ to, subject, content, attachment }) => {
+export const sendEmailWithAttachment = async ({ to, bcc, subject, content, attachment }) => {
   // Convert comma-separated string to Brevo's array format
   const recipients = to.split(',').map(email => ({ email: email.trim() }));
 
@@ -42,12 +45,15 @@ export const sendEmailWithAttachment = async ({ to, subject, content, attachment
     htmlContent: content,
     attachment: [
       {
-        // SDK expects Base64 string for content
         content: attachment.content.toString('base64'),
         name: attachment.filename
       }
     ]
   };
+
+  if (bcc) {
+    sendSmtpEmail.bcc = bcc.split(',').map(email => ({ email: email.trim() }));
+  }
 
   return apiInstance.sendTransacEmail(sendSmtpEmail);
 };
