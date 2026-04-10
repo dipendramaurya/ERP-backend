@@ -1,5 +1,5 @@
 import Approval from '../models/approvalModel.js';
-import User from '../models/userModel.js'; // Added User model import
+import User from '../models/userModel.js'; 
 import { createAuditLog } from "../services/auditLogService.js";
 import { sendEmail } from "../config/brevo.js";
 import StudentPayment from "../models/studentPaymentModel.js";
@@ -29,7 +29,6 @@ export const createApprovalRequest = async (req, res) => {
         }
 
         // --- FETCH ADMIN DETAILS ---
-        // Specifically finding the user with role 'Admin'
         const adminUser = await User.findOne({ role: 'Admin' });
 
         if (!adminUser) {
@@ -83,20 +82,19 @@ export const createApprovalRequest = async (req, res) => {
         `;
 
         try {
-            // OTP is sent to adminUser.email instead of req.user.email
             await sendEmail(adminUser.email, emailSubject, emailHtml);
             console.log(`[Email] OTP sent to ADMIN: ${adminUser.email}`);
         } catch (mailErr) {
             console.error("<<<< ERROR: BREVO EMAIL FAILED >>>>", mailErr.message);
         }
 
-        // 3. AUDIT LOGGING
+        // 3. AUDIT LOGGING (FIXED: Module Name is now dynamic)
         try {
             await createAuditLog({
                 userId: req.user._id,
                 userName: req.user.name, 
-                moduleName: "Approvals",
-                actionPerformed: `New ${actionType} request initiated for ${module}. OTP sent to Admin.`,
+                moduleName: module.toUpperCase(), 
+                actionPerformed: `New ${actionType} request initiated for ${module}. OTP sent to Admin. Reason: ${reason}`,
                 ipAddress: req.ip,
             });
         } catch (err) {
@@ -157,13 +155,25 @@ export const verifyAndExecuteApproval = async (req, res) => {
 
         // --- DYNAMIC EXECUTION ---
         let entityId = null;
+        let studentNameForLog = "Unknown Student";
 
-        // 1. PAYMENT CASE
+        // Helper to get student name
+        const fetchStudentName = async (id) => {
+            if (!id) return "Unknown Student";
+            const student = await Student.findById(id);
+            return student ? student.full_name : "Unknown Student";
+        };
+
         if (normalizedModule === 'payment' || normalizedModule === 'payments') {
             const paymentId = request.payload?.paymentId || request.payload?.oldData?.paymentId || request.payload?.oldData?._id || request.payload?.newData?.paymentId || request.payload?.newData?._id;
             entityId = paymentId;
-            
             if (!paymentId) return res.status(400).json({ success: false, message: "Payment id is missing." });
+
+            // Fetch student name from payment record
+            const paymentRecord = await StudentPayment.findById(paymentId);
+            if (paymentRecord) {
+                studentNameForLog = await fetchStudentName(paymentRecord.studentId);
+            }
 
             if (request.actionType === 'DELETE') {
                 await StudentPayment.findByIdAndDelete(paymentId);
@@ -174,30 +184,33 @@ export const verifyAndExecuteApproval = async (req, res) => {
             }
         }
 
-        // 2. SOURCE ATTRIBUTION CASE
-        if (normalizedModule === 'source attribution') {
+        else if (normalizedModule === 'source attribution') {
             const attributionId = request.payload?.sourceAttributionId || request.payload?.oldData?.sourceAttributionId || request.payload?.newData?.sourceAttributionId;
             entityId = attributionId;
-
             if (!attributionId) return res.status(400).json({ success: false, message: "Source attribution id is missing." });
+
+            const attrRecord = await StudentSourceAttribution.findById(attributionId);
+            if (attrRecord) {
+                studentNameForLog = await fetchStudentName(attrRecord.studentId);
+            }
 
             await StudentSourceAttribution.findByIdAndUpdate(attributionId, { $set: cleanedFields });
             executionMessage = "Source attribution updated successfully.";
         }
 
-        // 3. STUDENT CASE
-        if (normalizedModule === 'student' || normalizedModule === 'students') {
+        else if (normalizedModule === 'student' || normalizedModule === 'students' || normalizedModule === 'fee ledger' || normalizedModule === 'finance') {
             const studentId = request.payload?.studentId || request.targetStudents?.[0];
             entityId = studentId;
-
             if (!studentId) return res.status(400).json({ success: false, message: "Student id is missing." });
+
+            studentNameForLog = await fetchStudentName(studentId);
 
             if (request.actionType === 'DELETE') {
                 await Student.findByIdAndDelete(studentId);
                 executionMessage = "Student record deleted successfully.";
             } else if (request.actionType === 'UPDATE') {
                 await Student.findByIdAndUpdate(studentId, { $set: cleanedFields });
-                executionMessage = "Student details updated successfully.";
+                executionMessage = normalizedModule.includes('fee') ? "Fee Ledger updated successfully." : "Student details updated successfully.";
             }
         }
 
@@ -207,14 +220,14 @@ export const verifyAndExecuteApproval = async (req, res) => {
         request.otpExpires = undefined;
         await request.save();
 
-        // 5. AUDIT LOGGING
+        // 5. AUDIT LOGGING (FIXED: ID ki jagah Student Name use kiya hai)
         await createAuditLog({
             userId: req.user._id,
             userName: req.user.name,
-            moduleName: "Approvals",
-            actionPerformed: `OTP Verified. Executed ${request.actionType} for ${request.module}.`,
+            moduleName: request.module.toUpperCase(),
+            actionPerformed: `OTP Verified. Successfully executed ${request.actionType} for student ${studentNameForLog}.`,
             ipAddress: req.ip,
-        });
+        }).catch(err => console.error("[Audit] Log failed:", err.message));
 
         res.status(200).json({ 
             success: true, 
@@ -229,18 +242,36 @@ export const verifyAndExecuteApproval = async (req, res) => {
 };
 
 /**
- * @desc    Fetch all approval requests for history
+ * @desc    Fetch all approval requests for history (Updated with Pagination)
  */
 export const getAllApprovals = async (req, res) => {
     try {
+        const { page = 1, limit = 50 } = req.query;
+        const skip = (parseInt(page) - 1) * parseInt(limit);
+
+        const totalApprovals = await Approval.countDocuments();
+
         const approvals = await Approval.find()
             .populate('requestedBy', 'name email')
             .populate('targetStudents', 'full_name')
-            .sort({ createdAt: -1 });
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(parseInt(limit));
+
+        createAuditLog({
+            userId: req.user._id,
+            userName: req.user.name,
+            moduleName: "APPROVALS",
+            actionPerformed: `Fetched approval requests history (Page: ${page})`,
+            ipAddress: req.ip,
+        }).catch(err => console.error("[Audit] Log failed:", err.message));
 
         res.status(200).json({
             success: true,
             count: approvals.length,
+            total: totalApprovals,
+            page: parseInt(page),
+            pages: Math.ceil(totalApprovals / parseInt(limit)),
             data: approvals
         });
     } catch (error) {

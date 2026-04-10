@@ -24,6 +24,7 @@
     "morgan": "^1.10.1",
     "node-cron": "^4.2.1",
     "pdfkit": "^0.17.2",
+    "razorpay": "^2.9.6",
     "sib-api-v3-sdk": "^8.5.0"
   },
   "devDependencies": {

@@ -2,16 +2,18 @@ import express from 'express';
 import { protect, authorizePermission } from '../middleware/authMiddleware.js';
 import { 
   processDailyReminders, 
-  getReminders 
+  getReminders,
+  sendBulkPaymentReminders // 👈 Naya controller import kiya
 } from '../controllers/reminderController.js';
 
 const router = express.Router();
 
-// ✅ FIX:Pass the controller function directly
-//Previously, the controller was called inside a try-catch block, which was incorrect.
+// --- Existing Routes ---
+
+// ✅ Sabhi reminders fetch karne ke liye
 router.get('/all', protect, authorizePermission("Reminders", "Send Manual Reminder"), getReminders);
 
-// ✅ FIX:For manual trigger
+// ✅ Daily automation trigger (Auto-check)
 router.post('/send-auto', protect, authorizePermission("Reminders", "Send Manual Reminder"), async (req, res) => {
   try {
     const result = await processDailyReminders();
@@ -24,5 +26,16 @@ router.post('/send-auto', protect, authorizePermission("Reminders", "Send Manual
     res.status(500).json({ success: false, message: error.message });
   }
 });
+
+// --- New Features (Pending Payments Logic) ---
+
+// ✅ Pending Payments table se selected students ko reminder/link bhejne ke liye
+// Route: POST /api/reminders/send-bulk-payments
+router.post(
+  '/send-bulk-payments', 
+  protect, 
+  authorizePermission("Reminders", "Send Manual Reminder"), 
+  sendBulkPaymentReminders
+);
 
 export default router;

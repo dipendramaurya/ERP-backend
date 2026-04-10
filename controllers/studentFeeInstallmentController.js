@@ -1,5 +1,6 @@
 // controllers/studentFeeInstallmentController.js
 import StudentFeeInstallment from "../models/studentFeeInstallmentModel.js";
+import Student from "../models/studentModel.js"; // Student model import kiya
 import mongoose from "mongoose";
 import { createAuditLog } from "../services/auditLogService.js";
 
@@ -9,13 +10,17 @@ export const createInstallments = async (req, res) => {
     const data = new StudentFeeInstallment(req.body);
     const savedData = await data.save();
 
-    // Audit log
+    // --- NEW: Fetch Student Name for Audit Log ---
+    const studentDoc = await Student.findById(req.body.student_id);
+    const studentNameForLog = studentDoc ? studentDoc.full_name : req.body.student_id;
+
+    // 🔹 AUDIT LOG: Plan Creation (Fixed Module Name)
     try {
       await createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Unknown User",
-        moduleName: "Student Fee Installment",
-        actionPerformed: `Created installment plan for student ${req.body.student_id}`,
+        moduleName: "STUDENT FEE INSTALLMENT",
+        actionPerformed: `Created new installment plan for student: ${studentNameForLog}`,
         ipAddress: req.ip,
       });
     } catch (err) {
@@ -36,13 +41,21 @@ export const createInstallments = async (req, res) => {
   }
 };
 
-// GET ALL INSTALLMENT PLANS (with filtering support)
+// GET ALL INSTALLMENT PLANS (Updated with Pagination & Filtering)
 export const getInstallments = async (req, res) => {
   try {
-    const { search, course, session, currentYear, currentSem } = req.query;
+    const { 
+      search, 
+      course, 
+      session, 
+      currentYear, 
+      currentSem,
+      page = 1,
+      limit = 50 
+    } = req.query;
     
     console.log('=== FEE INSTALLMENT FILTER DEBUG ===');
-    console.log('Query parameters:', { search, course, session, currentYear, currentSem });
+    console.log('Query parameters:', { search, course, session, currentYear, currentSem, page, limit });
     
     // Build aggregation pipeline for filtering
     let pipeline = [];
@@ -72,25 +85,14 @@ export const getInstallments = async (req, res) => {
     
     // Search by student name (case-insensitive)
     if (search && search.trim()) {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.full_name': { $regex: search.trim(), $options: 'i' }
-      };
-      console.log('Added search condition:', matchConditions);
+      matchConditions['studentData.full_name'] = { $regex: search.trim(), $options: 'i' };
     }
     
     // Filter by course
     if (course && course !== 'all') {
-      console.log('Course filter value:', course);
-      console.log('Course type:', typeof course);
       try {
         const courseIdObj = new mongoose.Types.ObjectId(course);
-        console.log('Converted to ObjectId:', courseIdObj);
-        matchConditions = {
-          ...matchConditions,
-          'studentData.course_id': courseIdObj
-        };
-        console.log('Added course condition:', matchConditions);
+        matchConditions['studentData.course_id'] = courseIdObj;
       } catch (error) {
         console.log('ObjectId conversion error:', error.message);
       }
@@ -98,40 +100,38 @@ export const getInstallments = async (req, res) => {
     
     // Filter by session
     if (session && session !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.session': session
-      };
-      console.log('Added session condition:', matchConditions);
+      matchConditions['studentData.session'] = session;
     }
     
     // Filter by current year
     if (currentYear && currentYear !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentYear': parseInt(currentYear)
-      };
-      console.log('Added year condition:', matchConditions);
+      matchConditions['studentData.currentYear'] = parseInt(currentYear);
     }
     
     // Filter by current semester
     if (currentSem && currentSem !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentSem': parseInt(currentSem)
-      };
-      console.log('Added semester condition:', matchConditions);
+      matchConditions['studentData.currentSem'] = parseInt(currentSem);
     }
     
     // Add match stage if there are conditions
     if (Object.keys(matchConditions).length > 0) {
       pipeline.push({ $match: matchConditions });
-      console.log('Final match conditions:', JSON.stringify(matchConditions, null, 2));
     }
+
+    // --- PAGINATION LOGIC START ---
     
-    // Add sort and project stages
+    // Count total documents for filtered result
+    const countPipeline = [...pipeline, { $count: "total" }];
+    const countResult = await StudentFeeInstallment.aggregate(countPipeline);
+    const totalInstallments = countResult.length > 0 ? countResult[0].total : 0;
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    
+    // Add sort, pagination, and projection stages
     pipeline.push(
       { $sort: { createdAt: -1 } },
+      { $skip: skip },
+      { $limit: parseInt(limit) },
       {
         $project: {
           student_id: 1,
@@ -164,20 +164,22 @@ export const getInstallments = async (req, res) => {
         }
       }
     );
+
+    // --- PAGINATION LOGIC END ---
     
-    console.log('Final pipeline:', JSON.stringify(pipeline, null, 2));
+    console.log('Final pipeline with pagination:', JSON.stringify(pipeline, null, 2));
     
     const data = await StudentFeeInstallment.aggregate(pipeline);
     console.log('Aggregation result count:', data.length);
     console.log('=== END FEE INSTALLMENT FILTER DEBUG ===');
 
-    // Optional audit log
+    // 🔹 AUDIT LOG: List Fetching (Fixed Module Name)
     try {
       await createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Unknown User",
-        moduleName: "Student Fee Installment",
-        actionPerformed: `Fetched all installment plans with filters`,
+        moduleName: "STUDENT FEE INSTALLMENT",
+        actionPerformed: `Fetched installment plans list (Page: ${page})`,
         ipAddress: req.ip,
       });
     } catch (err) {
@@ -187,6 +189,9 @@ export const getInstallments = async (req, res) => {
     res.status(200).json({
       success: true,
       count: data.length,
+      total: totalInstallments,
+      page: parseInt(page),
+      pages: Math.ceil(totalInstallments / parseInt(limit)),
       data
     });
 
@@ -213,13 +218,13 @@ export const getInstallmentById = async (req, res) => {
       });
     }
 
-    // Optional audit log
+    // 🔹 AUDIT LOG: View Details (Fixed Module Name)
     try {
       await createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Unknown User",
-        moduleName: "Student Fee Installment",
-        actionPerformed: `Fetched installment plan ${req.params.id}`,
+        moduleName: "STUDENT FEE INSTALLMENT",
+        actionPerformed: `Viewed installment plan details for student: ${data.student_id?.full_name || 'N/A'}`,
         ipAddress: req.ip,
       });
     } catch (err) {
@@ -255,13 +260,17 @@ export const updateInstallments = async (req, res) => {
       });
     }
 
-    // Audit log
+    // --- NEW: Fetch Student Name for Audit Log ---
+    const studentDoc = await Student.findById(updated.student_id);
+    const studentNameForLog = studentDoc ? studentDoc.full_name : updated.student_id;
+
+    // 🔹 AUDIT LOG: Update Plan (Fixed Module Name)
     try {
       await createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Unknown User",
-        moduleName: "Student Fee Installment",
-        actionPerformed: `Updated installment plan ${req.params.id} for student ${req.body.student_id}`,
+        moduleName: "STUDENT FEE INSTALLMENT",
+        actionPerformed: `Updated installment plan for student: ${studentNameForLog}`,
         ipAddress: req.ip,
       });
     } catch (err) {
@@ -285,7 +294,7 @@ export const updateInstallments = async (req, res) => {
 // DELETE INSTALLMENT PLAN
 export const deleteInstallments = async (req, res) => {
   try {
-    const deleted = await StudentFeeInstallment.findByIdAndDelete(req.params.id);
+    const deleted = await StudentFeeInstallment.findById(req.params.id);
 
     if (!deleted) {
       return res.status(404).json({
@@ -294,13 +303,19 @@ export const deleteInstallments = async (req, res) => {
       });
     }
 
-    // Audit log
+    // --- NEW: Fetch Student Name before deleting for Audit Log ---
+    const studentDoc = await Student.findById(deleted.student_id);
+    const studentNameForLog = studentDoc ? studentDoc.full_name : deleted.student_id;
+
+    await StudentFeeInstallment.findByIdAndDelete(req.params.id);
+
+    // 🔹 AUDIT LOG: Deletion (Fixed Module Name)
     try {
       await createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Unknown User",
-        moduleName: "Student Fee Installment",
-        actionPerformed: `Deleted installment plan ${req.params.id} for student ${deleted.student_id}`,
+        moduleName: "STUDENT FEE INSTALLMENT",
+        actionPerformed: `Deleted installment plan for student: ${studentNameForLog}`,
         ipAddress: req.ip,
       });
     } catch (err) {

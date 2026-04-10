@@ -1,13 +1,15 @@
 import moment from 'moment';
 import mongoose from 'mongoose';
+import axios from 'axios'; 
 import StudentFeeInstallment from '../models/studentFeeInstallmentModel.js'; 
 import Student from '../models/studentModel.js'; 
+import PendingPayment from '../models/pendingPaymentModel.js'; 
 import { sendEmail, sendEmailWithAttachment } from '../config/brevo.js'; 
 import { getFeeReminderTemplate, getReceiptEmailTemplate } from '../config/emailTemplates.js';
 import { createAuditLog } from "../services/auditLogService.js"; 
 
 // Initial Config Log
-console.log("🛠️  System Config: ACCOUNTS_HEAD_EMAIL is:", process.env.ACCOUNTS_HEAD_EMAIL || "accounts@lbs.com");
+console.log("🛠️ System Config: ACCOUNTS_HEAD_EMAIL is:", process.env.ACCOUNTS_HEAD_EMAIL || "accounts@lbs.com");
 
 const ACCOUNTS_HEAD_EMAIL = process.env.ACCOUNTS_HEAD_EMAIL || "accounts@lbs.com";
 
@@ -27,20 +29,23 @@ const logAction = async (data) => {
  */
 export const getReminders = async (req, res) => {
   try {
+    const { page = 1, limit = 50 } = req.query;
+
     const reminders = await StudentFeeInstallment.find({
       "installments.status": "pending"
     }).populate({
       path: 'student_id',
-      select: 'full_name email' 
+      select: 'full_name email phone_number contact' 
     }).sort({ updatedAt: -1 });
 
     let stats = { totalReminders: 0, scheduledReminders: 0, sentReminders: 0, cancelledReminders: 0 };
 
-    const formattedData = reminders.flatMap(doc => {
+    const allFormattedData = reminders.flatMap(doc => {
       const studentInfo = doc.student_id ? { 
         _id: doc.student_id._id,
         name: doc.student_id.full_name,
-        email: doc.student_id.email 
+        email: doc.student_id.email,
+        phone: doc.student_id.phone_number || doc.student_id.contact 
       } : { name: "Unknown Student", email: "N/A" };
 
       return doc.installments
@@ -64,35 +69,51 @@ export const getReminders = async (req, res) => {
         });
     });
 
-    res.status(200).json({ success: true, data: formattedData, stats: stats });
+    const totalItems = allFormattedData.length;
+    const startIndex = (parseInt(page) - 1) * parseInt(limit);
+    const endIndex = startIndex + parseInt(limit);
+    const paginatedData = allFormattedData.slice(startIndex, endIndex);
+
+    await logAction({
+      userId: req.user?._id,
+      userName: req.user?.name || "Admin",
+      moduleName: "REMINDERS",
+      actionPerformed: "Fetched all reminders list",
+      ipAddress: req.ip,
+    });
+
+    res.status(200).json({ 
+      success: true, 
+      count: paginatedData.length,
+      total: totalItems,
+      page: parseInt(page),
+      pages: Math.ceil(totalItems / parseInt(limit)),
+      data: paginatedData, 
+      stats: stats 
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
 /**
- * 2. AUTOMATED DAILY REMINDERS
+ * 2. AUTOMATED DAILY REMINDERS (No Link Included)
  */
 export const processDailyReminders = async (req) => { 
   try {
-    console.log("⏰ --- Starting Automated Fee Reminder Check ---");
+    console.log("⏰ --- Starting Automated Fee Reminder Check (No Link) ---");
     const todayStr = moment().startOf('day');
-    const reminderDays = [30, 15, 7, 5, 3, 1];
+    const reminderDays = [30, 15, 7, 5, 3, 1, 0];
 
     const feeRecords = await StudentFeeInstallment.find({
       "installments.status": "pending"
     }).populate('student_id', 'full_name email');
 
-    console.log(`🔍 Total Pending Fee Records Found: ${feeRecords.length}`);
-
     let sentCount = 0;
     let details = [];
 
     for (const doc of feeRecords) {
-      if (!doc.student_id?.email) {
-          console.log(`⚠️  Skipping Record ${doc._id}: No student email found.`);
-          continue;
-      }
+      if (!doc.student_id?.email) continue;
 
       let isModified = false;
       for (const inst of doc.installments) {
@@ -105,24 +126,16 @@ export const processDailyReminders = async (req) => {
                                    moment(inst.lastReminderSent).isSame(moment(), 'day');
 
           if (shouldSendToday && !alreadySentToday) {
-            console.log(`🎯 TARGET MATCH: Student [${doc.student_id.full_name}] | Email: [${doc.student_id.email}] | Days Left: ${daysRemaining}`);
-
+            // ✅ Automated mail mein paymentUrl null rahega
             const emailBody = getFeeReminderTemplate(
-              doc.student_id.full_name,
-              inst.amount_due, 
-              moment(inst.due_date).format('DD-MM-YYYY'),
-              daysRemaining
+                doc.student_id.full_name, 
+                inst.amount_due, 
+                moment(inst.due_date).format('DD-MM-YYYY'), 
+                daysRemaining >= 0 ? daysRemaining : 0,
+                null 
             );
 
-            // Using BCC to keep privacy
-            await sendEmail(
-              doc.student_id.email, 
-              `Urgent Fee Reminder: ${doc.student_id.full_name} - ${daysRemaining} Days Left`, 
-              emailBody,
-              ACCOUNTS_HEAD_EMAIL 
-            );
-
-            console.log(`✅ Mail Sent Successfully to: ${doc.student_id.email}`);
+            await sendEmail(doc.student_id.email, `Urgent Fee Reminder: ${doc.student_id.full_name}`, emailBody, ACCOUNTS_HEAD_EMAIL);
 
             inst.lastReminderSent = new Date();
             isModified = true;
@@ -137,12 +150,11 @@ export const processDailyReminders = async (req) => {
     await logAction({
       userId: req?.user?._id,
       userName: req?.user?.name || "System Automation",
-      moduleName: "Reminders",
+      moduleName: "REMINDERS",
       actionPerformed: `Automated reminders sent: ${sentCount}`,
       details: { sentTo: details }
     });
 
-    console.log(`🏁 Finished: ${sentCount} reminders triggered.`);
     return { sentCount };
   } catch (error) {
     console.error("❌ CRITICAL ERROR IN AUTOMATION:", error.message);
@@ -151,58 +163,47 @@ export const processDailyReminders = async (req) => {
 };
 
 /**
- * 3. SINGLE REMINDER (Manual Button Click)
+ * 3. SINGLE REMINDER (Manual Button Click - Link based on Checkbox)
  */
 export const sendSingleReminder = async (req, res) => {
   try {
-    const { installment_id, fee_record_id } = req.body;
-
-    console.log("🖱️  --- Manual Reminder Triggered ---");
-    console.log(`📥 Request Data -> Fee Record ID: ${fee_record_id} | Installment ID: ${installment_id}`);
-
-    const doc = await StudentFeeInstallment.findById(fee_record_id).populate('student_id', 'full_name email');
+    const { installment_id, fee_record_id, includeLink } = req.body;
+    const doc = await StudentFeeInstallment.findById(fee_record_id).populate('student_id', 'full_name email phone_number contact');
     
-    if (!doc) {
-        console.error("❌ Error: Fee Record Not Found in DB");
-        throw new Error("Fee record not found");
-    }
-    if (!doc.student_id) {
-        console.error(`❌ Error: Student Mapping Missing for Record ${fee_record_id}`);
-        throw new Error("Student details not found for this record");
-    }
-
-    console.log(`👤 DB Result -> Selected Student: ${doc.student_id.full_name} | Email: ${doc.student_id.email}`);
+    if (!doc) throw new Error("Fee record not found");
+    if (!doc.student_id) throw new Error("Student details not found");
 
     const inst = doc.installments.id(installment_id);
     if (!inst) throw new Error("Installment not found");
 
-    const daysRemaining = moment(inst.due_date).diff(moment().startOf('day'), 'days');
-    const emailBody = getFeeReminderTemplate(doc.student_id.full_name, inst.amount_due, moment(inst.due_date).format('DD-MM-YYYY'), daysRemaining > 0 ? daysRemaining : 0);
+    let paymentUrl = null;
+    // ✅ Logic: Agar frontend checkbox checked hai tabhi link banega
+    if (includeLink) {
+        try {
+            const phone = doc.student_id.phone_number || doc.student_id.contact || "9999999999";
+            const rzp = await generatePaymentLink(doc.student_id.full_name, phone, doc.student_id.email, inst.amount_due * 100);
+            paymentUrl = rzp.short_url;
+        } catch (err) {
+            console.error("Manual link generation failed:", err.message);
+        }
+    }
 
-    // Sending with BCC for Admin
-    await sendEmail(
-      doc.student_id.email,
-      `Fee Payment Reminder: ${doc.student_id.full_name}`,
-      emailBody,
-      ACCOUNTS_HEAD_EMAIL
+    const daysRemaining = moment(inst.due_date).diff(moment().startOf('day'), 'days');
+    const emailBody = getFeeReminderTemplate(
+        doc.student_id.full_name, 
+        inst.amount_due, 
+        moment(inst.due_date).format('DD-MM-YYYY'), 
+        daysRemaining > 0 ? daysRemaining : 0,
+        paymentUrl 
     );
 
-    console.log(`🚀 Manual Mail Dispatched to: ${doc.student_id.email}`);
+    await sendEmail(doc.student_id.email, `Fee Payment Reminder: ${doc.student_id.full_name}`, emailBody, ACCOUNTS_HEAD_EMAIL);
 
     inst.lastReminderSent = new Date();
     await doc.save();
 
-    await logAction({
-      userId: req.user?._id,
-      userName: req.user?.name,
-      moduleName: "Reminders",
-      actionPerformed: `Manual reminder sent to ${doc.student_id.full_name}`,
-      details: { email: doc.student_id.email }
-    });
-
-    res.status(200).json({ success: true, message: `Reminder sent to ${doc.student_id.full_name}` });
+    res.status(200).json({ success: true, message: `Reminder sent to ${doc.student_id.full_name}`, url: paymentUrl });
   } catch (error) {
-    console.error("❌ Manual Reminder Error:", error.message);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -214,10 +215,6 @@ export const sendPaymentReceipt = async (studentData, paymentDetails, pdfBuffer)
   try {
     const name = studentData.full_name || studentData.name;
     const email = studentData.email;
-    
-    console.log(`🧾 --- Receipt Process Started ---`);
-    console.log(`👤 Student: ${name} | Target Email: ${email}`);
-
     const emailBody = getReceiptEmailTemplate(name, paymentDetails);
 
     await sendEmailWithAttachment({
@@ -232,16 +229,134 @@ export const sendPaymentReceipt = async (studentData, paymentDetails, pdfBuffer)
       }
     });
 
-    console.log(`✅ Receipt sent successfully to ${email}`);
-
     await logAction({
       userId: studentData._id,
       userName: "System (Auto-Mailer)",
-      moduleName: "Payments",
+      moduleName: "PAYMENTS",
       actionPerformed: `Receipt sent to ${name}`,
     });
-
   } catch (error) {
     console.error("❌ Receipt Mail Error Log:", error.message);
+  }
+};
+
+/**
+ * 5. HELPER: GENERATE RAZORPAY PAYMENT LINK
+ */
+async function generatePaymentLink(name, phone, email, amountPaise) {
+  const url = "https://api.razorpay.com/v1/payment_links";
+  const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64');
+
+  const payload = {
+    amount: amountPaise,
+    currency: "INR",
+    accept_partial: false,
+    description: `College Fee Payment - ${name}`,
+    customer: { 
+      name: name, 
+      contact: phone, 
+      email: email 
+    },
+    notify: { 
+      sms: false, 
+      email: false 
+    },
+    reminder_enable: true,
+    expire_by: Math.floor(Date.now() / 1000) + (7 * 60 * 60),
+    callback_url: "https://yourcollege.edu/payment-success",
+    callback_method: "get"
+  };
+
+  const response = await axios.post(url, payload, {
+    headers: {
+      "Authorization": "Basic " + auth,
+      "Content-Type": "application/json"
+    }
+  });
+
+  return response.data;
+}
+
+/**
+ * 6. BULK PAYMENT REMINDERS (Link based on Checkbox)
+ */
+export const sendBulkPaymentReminders = async (req, res) => {
+  try {
+    const { studentIds, includeLink } = req.body;
+    const report = [];
+
+    if (!studentIds || studentIds.length === 0) {
+      return res.status(400).json({ success: false, message: "No students selected" });
+    }
+
+    for (const id of studentIds) {
+      const pendingItems = await PendingPayment.find({ 
+        student_id: id, 
+        status: "pending" 
+      }).populate('student_id');
+
+      if (!pendingItems || pendingItems.length === 0) {
+        report.push({ id, status: 'Skipped', reason: 'No pending records' });
+        continue;
+      }
+
+      const student = pendingItems[0].student_id;
+      const totalAmount = pendingItems.reduce((sum, item) => sum + item.due_amount, 0);
+
+      try {
+        const phone = student.phone_number || student.contact || "9999999999";
+        const email = student.email;
+        
+        if (!email) throw new Error("Email missing in DB");
+
+        let paymentUrl = null;
+        // ✅ Frontend checkbox par depend karega
+        if (includeLink) {
+          const rzpResult = await generatePaymentLink(student.full_name, phone, email, totalAmount * 100);
+          paymentUrl = rzpResult.short_url; 
+        }
+
+        const emailBody = getFeeReminderTemplate(
+          student.full_name, 
+          totalAmount, 
+          moment().format('DD-MM-YYYY'), 
+          0, 
+          paymentUrl 
+        );
+
+        await sendEmail(
+          student.email, 
+          `Urgent Fee Payment Reminder - ${student.full_name}`, 
+          emailBody, 
+          ACCOUNTS_HEAD_EMAIL
+        );
+
+        report.push({ 
+          name: student.full_name, 
+          status: includeLink ? 'Link Sent' : 'Template Sent', 
+          amount: totalAmount,
+          url: paymentUrl
+        });
+
+        await PendingPayment.updateMany(
+            { student_id: id, status: "pending" },
+            { $set: { lastReminderSent: new Date() } }
+        );
+
+      } catch (err) {
+        report.push({ name: student?.full_name || "Unknown", status: 'Failed', error: err.message });
+      }
+    }
+
+    await logAction({
+      userId: req.user?._id,
+      userName: req.user?.name,
+      moduleName: "PAYMENTS",
+      actionPerformed: `Sent bulk reminders for ${studentIds.length} students`,
+    });
+
+    res.status(200).json({ success: true, report });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
   }
 };

@@ -12,7 +12,7 @@ export const createStudentAdmission = async (req, res) => {
       // Student Basic Info
       studentName,
       email,
-      phone,
+      phone_number,
       course,
       fatherName,
       motherName,
@@ -37,7 +37,7 @@ export const createStudentAdmission = async (req, res) => {
     } = req.body;
 
     // Validate required fields
-    if (!studentName || !email || !phone || !course || !gender || !state || !city || !primarySource) {
+    if (!studentName || !email || !phone_number || !course || !gender || !state || !city || !primarySource) {
       return res.status(400).json({
         success: false,
         message: "Required fields are missing"
@@ -74,6 +74,7 @@ export const createStudentAdmission = async (req, res) => {
       admission_no: admissionNo,
       enrollment_no: null,
       full_name: studentName,
+      phone_number: phone_number,
       father_name: fatherName,
       father_mobile_number: fatherNumber,
       mother_name: motherName,

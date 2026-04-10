@@ -1,13 +1,22 @@
 /**
  * 1. FEE REMINDER TEMPLATE
  * Sent to: Student and Parent
+ * UPDATED: Added paymentUrl parameter logic to show/hide button
  */
-export const getFeeReminderTemplate = (studentName, amount, dueDate, daysLeft) => {
+export const getFeeReminderTemplate = (studentName, amount, dueDate, daysLeft, paymentUrl) => {
   // Frontend URL according to environment
   const dashboardLink = process.env.FRONTEND_URL || "http://localhost:5173";
   
   // Formatting amount for Indian Currency (e.g., 10,000 instead of 10000)
   const formattedAmount = Number(amount).toLocaleString('en-IN');
+
+  // Logic: Button tabhi dikhega jab paymentUrl exist karega
+  // Agar paymentUrl nahi hai, toh empty string return hogi
+  const paymentButtonHtml = paymentUrl 
+    ? `<div style="text-align: center; margin-top: 30px;">
+        <a href="${paymentUrl}" style="background: #1e293b; color: white; padding: 12px 25px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Pay via Student Portal</a>
+      </div>` 
+    : "";
 
   return `
     <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 20px auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
@@ -19,7 +28,8 @@ export const getFeeReminderTemplate = (studentName, amount, dueDate, daysLeft) =
       <div style="padding: 30px; color: #334155; line-height: 1.6;">
         <p style="font-size: 16px;">Dear <b>${studentName}</b>,</p>
         
-    <p>We hope you are having a productive academic session. This is a <b>friendly reminder</b> regarding your upcoming fee installment. Please ensure the payment is cleared by the due date to maintain <b>uninterrupted access</b> to the student portal, library, and campus services.</p>
+        <p>We hope you are having a productive academic session. This is a <b>friendly reminder</b> regarding your upcoming fee installment. Please ensure the payment is cleared by the due date to maintain <b>uninterrupted access</b> to the student portal, library, and campus services.</p>
+        
         <div style="background: #fff1f2; padding: 20px; border-left: 6px solid #e11d48; margin: 25px 0; border-radius: 4px;">
           <p style="margin: 0 0 10px 0; font-size: 15px;"><b>Amount Payable:</b> <span style="color: #1e293b; font-weight: bold;">₹${formattedAmount}</span></p>
           <p style="margin: 0 0 10px 0; font-size: 15px;"><b>Due Date:</b> <span style="color: #1e293b; font-weight: bold;">${dueDate}</span></p>
@@ -28,9 +38,7 @@ export const getFeeReminderTemplate = (studentName, amount, dueDate, daysLeft) =
 
         <p style="font-size: 14px; color: #64748b;"><i>Note: If you have already made the payment, please disregard this email or share the transaction details with the accounts office.</i></p>
         
-        <div style="text-align: center; margin-top: 30px;">
-          <a href="${dashboardLink}/dashboard" style="background: #1e293b; color: white; padding: 12px 25px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Pay via Student Portal</a>
-        </div>
+        ${paymentButtonHtml}
       </div>
 
       <div style="background: #f8fafc; text-align: center; padding: 20px; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0;">

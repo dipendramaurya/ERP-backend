@@ -66,7 +66,7 @@ export const loginUser = async (req, res, next) => {
     user.otp = otp;
     await user.save();
 
-    // WhatsApp भेजने में गलती हो सकती है, इसलिए try-catch ज़रूरी है
+    
     try {
       await sendWhatsAppOTP(user.phoneNumber, otp);
     } catch (wsErr) {

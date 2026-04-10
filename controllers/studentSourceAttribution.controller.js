@@ -60,7 +60,7 @@ export const getAllStudentsWithSource = async (req, res) => {
       source, 
       course, 
       page = 1, 
-      limit = 10 
+      limit = 50 
     } = req.query;
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
@@ -97,9 +97,18 @@ export const getAllStudentsWithSource = async (req, res) => {
     // Filter out null student_id (if course filter was applied)
     let filteredData = data.filter(item => item.student_id !== null);
 
-    // Manual pagination after filtering nulls (since $match in populate doesn't reduce parent docs)
+    // Manual pagination after filtering nulls
     const total = filteredData.length;
     const paginatedData = filteredData.slice(skip, skip + parseInt(limit));
+
+    // 🔹 ADDED AUDIT LOG HERE
+    createAuditLog({
+      userId: req.user?._id,
+      userName: req.user?.name || "Admin",
+      moduleName: "SOURCE ATTRIBUTION",
+      actionPerformed: "Fetched student source attribution list",
+      ipAddress: req.ip,
+    }).catch(err => console.error("Audit log failed:", err.message));
 
     res.status(200).json({ 
       success: true, 
@@ -131,7 +140,7 @@ export const getStudentsBySource = async (req, res) => {
 // 7. Get students with source conflicts (With Pagination)
 export const getSourceDifference = async (req, res) => {
   try {
-    const { page = 1, limit = 10 } = req.query;
+    const { page = 1, limit = 50 } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const conflictFilter = {
@@ -150,6 +159,15 @@ export const getSourceDifference = async (req, res) => {
 
     const total = await StudentSourceAttribution.countDocuments(conflictFilter);
     
+    // 🔹 ADDED AUDIT LOG HERE
+    createAuditLog({
+      userId: req.user?._id,
+      userName: req.user?.name || "Admin",
+      moduleName: "SOURCE ATTRIBUTION",
+      actionPerformed: "Viewed source attribution conflicts",
+      ipAddress: req.ip,
+    }).catch(err => console.error("Audit log failed:", err.message));
+
     res.status(200).json({ 
       success: true, 
       total,
@@ -207,10 +225,11 @@ export const getConflictAttribution = async (req, res) => {
       return res.status(404).json({ success: false, message: "Attribution record not found" });
     }
 
+    // 🔹 UPDATED MODULE NAME FOR CONSISTENCY
     createAuditLog({
       userId: req.user?._id,
       userName: req.user?.name,
-      moduleName: "Source Attribution",
+      moduleName: "SOURCE ATTRIBUTION",
       actionPerformed: `Resolved source attribution conflict for ${updatedRecord.student_id?.full_name || 'student'}`,
       ipAddress: req.ip,
     }).catch(err => console.error("Audit log failed:", err.message));

@@ -20,7 +20,7 @@ export const getMappedPermissionsByRole = (role) => {
                 { name: "View Student Email", permission: isMgmt ? "Yes" : "No" },
                 { name: "Edit Student Details", permission: isMgmt ? "Yes" : "No" },
                 { name: "Promote Students", permission: (isAdmin || isMgmt) ? "Yes" : "No" },
-                { name: "Delete Student", permission: isMgmt ? "Yes" : "No" } // Added Delete
+                { name: "Delete Student", permission: isMgmt ? "Yes" : "No" }
             ]
         },
         {
@@ -36,7 +36,7 @@ export const getMappedPermissionsByRole = (role) => {
             accessNames: [
                 { name: "View Fee Ledger", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
                 { name: "Edit Fee Structure", permission: isMgmt ? "Yes" : "Request" },
-                { name: "Delete Fee Entry", permission: isMgmt ? "Yes" : "Request" } // Added Delete
+                { name: "Delete Fee Entry", permission: isMgmt ? "Yes" : "Request" }
             ]
         },
         {
@@ -45,7 +45,7 @@ export const getMappedPermissionsByRole = (role) => {
                 { name: "Record Payments", permission: (isMgmt || isAcc) ? "Yes" : "No" },
                 { name: "Issue Fee Receipt", permission: (isMgmt || isAcc) ? "Yes" : "No" },
                 { name: "Reprint Receipt", permission: (isMgmt || isDir || isAcc) ? "Yes" : "No" },
-                { name: "Delete Payment Record", permission: isMgmt ? "Yes" : "Request" } // Added Delete
+                { name: "Delete Payment Record", permission: isMgmt ? "Yes" : "Request" }
             ]
         },
         {
@@ -101,7 +101,7 @@ export const getPermissionsByUserId = async (req, res) => {
   }
 };
 
-// 2. Create or Update: Logic based on the Permission Mapping Table.
+// 2. Create or Update
 export const createOrUpdatePermissions = async (req, res) => {
   try {
     const { userId, role, accessGranted } = req.body;
@@ -110,7 +110,6 @@ export const createOrUpdatePermissions = async (req, res) => {
       return res.status(400).json({ success: false, message: "userId is required" });
     }
 
-   // Prioritizes manual access configuration; falls back to role-based auto-mapping if none is provided.
     const finalAccessData = (accessGranted && Array.isArray(accessGranted)) 
         ? accessGranted 
         : getMappedPermissionsByRole(role);
@@ -135,7 +134,7 @@ export const createOrUpdatePermissions = async (req, res) => {
   }
 };
 
-// 3. Delete Permissions (Admin)
+// 3. Delete Permissions
 export const deletePermissions = async (req, res) => {
   try {
     const { userId } = req.params;
@@ -150,20 +149,37 @@ export const deletePermissions = async (req, res) => {
   }
 };
 
-// 4. Get All Permissions (Admin View)
+// 4. Get All Permissions (Admin View) + PAGINATION
 export const getAllPermissions = async (req, res) => {
   try {
+
+    const { page = 1, limit = 10 } = req.query;
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+
     const permissions = await AccessPermission.find({})
       .populate('userId', 'email role name')
+      .skip(skip)
+      .limit(parseInt(limit))
       .lean();
 
-    res.status(200).json({ success: true, data: permissions });
+    const total = await AccessPermission.countDocuments();
+
+    res.status(200).json({
+      success: true,
+      count: permissions.length,
+      total: total,
+      page: parseInt(page),
+      pages: Math.ceil(total / parseInt(limit)),
+      data: permissions
+    });
+
   } catch (error) {
     res.status(500).json({ success: false, message: "Failed to fetch all permissions" });
   }
 };
 
-// 5. Check Module Access (Frontend Button Hide/Show Logic)
+// 5. Check Module Access
 export const checkModuleAccess = async (req, res) => {
   try {
     const { userId, moduleName, permissionName } = req.body;
@@ -171,11 +187,9 @@ export const checkModuleAccess = async (req, res) => {
     const permissions = await AccessPermission.findOne({ userId });
     if (!permissions) return res.status(404).json({ hasAccess: false });
 
-   // Find module
     const module = permissions.accessGranted.find(m => m.moduleName === moduleName);
     if (!module) return res.status(200).json({ hasAccess: false });
 
-    // Check specific permission
     const specificPerm = module.accessNames.find(a => a.name === permissionName);
 
     res.status(200).json({

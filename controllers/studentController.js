@@ -30,7 +30,7 @@ const generateAutoIds = async (courseId) => {
   };
 };
 
-// 🔹 CREATE STUDENT
+// 🔹 CREATE STUDENT (Audit Log Lagaya Hai)
 export const createStudent = async (req, res) => {
   try {
     const autoIds = await generateAutoIds(req.body.course_id);
@@ -42,7 +42,7 @@ export const createStudent = async (req, res) => {
 
     const savedStudent = await student.save();
 
-    // 🔹 AUDIT LOG
+    // 🔹 AUDIT LOG: Record Creation
     try {
       await createAuditLog({
         userId: req.user._id,
@@ -73,7 +73,7 @@ export const createStudent = async (req, res) => {
   }
 };
 
-// 🔹 GET ALL STUDENTS (WITH FILTERING)
+// 🔹 GET ALL STUDENTS (Audit Log HATAYA HAI)
 export const getStudents = async (req, res) => {
   try {
     console.log('🔍 Student Filters Request:', req.query);
@@ -87,40 +87,12 @@ export const getStudents = async (req, res) => {
       limit = 50
     } = req.query;
 
-    console.log('🔍 Student Filters Request:', {
-      course,
-      session,
-      currentYear,
-      currentSem,
-      search,
-      page,
-      limit
-    });
-
-    // Build filter object
     const filter = {};
+    if (course) filter.course_id = course;
+    if (session) filter.session = session;
+    if (currentYear) filter.currentYear = parseInt(currentYear);
+    if (currentSem) filter.currentSem = parseInt(currentSem);
 
-    // Course filter
-    if (course) {
-      filter.course_id = course;
-    }
-
-    // Session filter
-    if (session) {
-      filter.session = session;
-    }
-
-    // Year filter
-    if (currentYear) {
-      filter.currentYear = parseInt(currentYear);
-    }
-
-    // Semester filter
-    if (currentSem) {
-      filter.currentSem = parseInt(currentSem);
-    }
-
-    // Search filter (name, email, contact)
     let searchFilter = {};
     if (search) {
       const searchRegex = new RegExp(search, 'i');
@@ -136,33 +108,35 @@ export const getStudents = async (req, res) => {
       };
     }
 
-    // Combine filters
     const finalFilter = { ...filter, ...searchFilter };
-
-    console.log('🔍 Final MongoDB Filter:', JSON.stringify(finalFilter, null, 2));
-
-    // Pagination
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
-    // Execute query with population and pagination
     const students = await Student.find(finalFilter)
-      .populate("course_id", "course_name")
+      .populate("course_id", "course_name department duration fees")
       .sort({ created_at: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(parseInt(limit))
+      .lean();
 
-    console.log('📊 Students Found:', students.length);
+    const studentsWithFees = await Promise.all(students.map(async (student) => {
+      const feeData = await FeeStructure.findOne({ student_id: student._id }).select('net_total');
+      
+      return {
+        ...student,
+        net_total: feeData ? feeData.net_total : 0,
+        fee_structure: feeData || null
+      };
+    }));
 
-    // Get total count for pagination
     const totalStudents = await Student.countDocuments(finalFilter);
 
     res.status(200).json({
       success: true,
-      count: students.length,
+      count: studentsWithFees.length,
       total: totalStudents,
       page: parseInt(page),
       pages: Math.ceil(totalStudents / parseInt(limit)),
-      data: students
+      data: studentsWithFees
     });
   } catch (error) {
     console.error('❌ Student Fetch Error:', error);
@@ -173,12 +147,11 @@ export const getStudents = async (req, res) => {
   }
 };
 
-// 🔹 GET STUDENT BY ID (Modified to include Fee & Installments)
+// 🔹 GET STUDENT BY ID (Audit Log HATAYA HAI)
 export const getStudentById = async (req, res) => {
   try {
     console.log('🔍 Student ID Request:', req.params.id);
-    // 1. Basic student info with course population
-    const student = await Student.findById(req.params.id).populate("course_id");
+    const student = await Student.findById(req.params.id).populate("course_id").lean();
 
     if (!student) {
       return res.status(404).json({
@@ -187,20 +160,18 @@ export const getStudentById = async (req, res) => {
       });
     }
 
-    // 2. Fetch Fee Structure linked to this student's course
-    const feeStructure = await FeeStructure.findOne({ course_id: student.course_id?._id });
+    const feeStructure = await FeeStructure.findOne({ student_id: student._id });
 
-    // 3. Fetch all installments for this student (Paid and Unpaid)
-   // Add { status: { $ne: "paid" } } to filter for unpaid records only.
     const installments = await StudentFeeInstallment.find({ student_id: req.params.id, status: { $ne: "paid" } })
       .sort({ due_date: 1 });
 
     res.status(200).json({
       success: true,
       data: {
-        ...student._doc, // Basic student fields
-        fee_structure: feeStructure, // Added Fee Structure
-        installments: installments // Added Installments Array
+        ...student,
+        net_total: feeStructure ? feeStructure.net_total : 0,
+        fee_structure: feeStructure,
+        installments: installments
       }
     });
   } catch (error) {
@@ -211,7 +182,7 @@ export const getStudentById = async (req, res) => {
   }
 };
 
-// 🔹 UPDATE STUDENT
+// 🔹 UPDATE STUDENT (Audit Log Lagaya Hai)
 export const updateStudent = async (req, res) => {
   try {
     const student = await Student.findByIdAndUpdate(req.params.id, req.body, {
@@ -226,7 +197,7 @@ export const updateStudent = async (req, res) => {
       });
     }
 
-    // 🔹 AUDIT LOG
+    // 🔹 AUDIT LOG: Record Update
     try {
       await createAuditLog({
         userId: req.user._id,
@@ -257,10 +228,11 @@ export const updateStudent = async (req, res) => {
   }
 };
 
-// 🔹 DELETE STUDENT
+// 🔹 DELETE STUDENT (Audit Log Lagaya Hai - Optimized)
 export const deleteStudent = async (req, res) => {
   try {
-    const student = await Student.findByIdAndDelete(req.params.id);
+    // Pehle student find karein taaki naam log mein aa sake
+    const student = await Student.findById(req.params.id);
 
     if (!student) {
       return res.status(404).json({
@@ -269,13 +241,18 @@ export const deleteStudent = async (req, res) => {
       });
     }
 
-    // 🔹 AUDIT LOG
+    const studentName = student.full_name;
+
+    // Ab delete karein
+    await Student.findByIdAndDelete(req.params.id);
+
+    // 🔹 AUDIT LOG: Record Deletion
     try {
       await createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Unknown User",
         moduleName: "Student",
-        actionPerformed: `Deleted student ${student.full_name}`,
+        actionPerformed: `Deleted student ${studentName}`,
         ipAddress: req.ip,
       });
     } catch (err) {

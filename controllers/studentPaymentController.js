@@ -1,6 +1,7 @@
 import StudentPayment from "../models/studentPaymentModel.js";
 import StudentFeeInstallment from "../models/studentFeeInstallmentModel.js"; 
 import PendingPayment from "../models/pendingPaymentModel.js";
+import Student from "../models/studentModel.js"; // Student model import kiya
 import mongoose from "mongoose";
 import { createAuditLog } from "../services/auditLogService.js";
 // Brevo services import
@@ -16,6 +17,10 @@ export const createPayment = async (req, res) => {
     console.log('=== PAYMENT CREATION DEBUG ===');
     console.log('Request body:', { student_id, installment_id, amount, pending_payment_id });
     console.log('User:', req.user);
+
+    // --- NEW: Fetch Student Name for Professional Audit Logs ---
+    const studentDoc = await Student.findById(student_id);
+    const studentNameForLog = studentDoc ? studentDoc.full_name : student_id;
 
     let savedPayment; 
     let isUniformPaymentFlag = false; 
@@ -70,8 +75,8 @@ export const createPayment = async (req, res) => {
       createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Admin",
-        moduleName: "Student Payment",
-        actionPerformed: `Recorded payment of ₹${amount} for student ${student_id} (Pending Payment ID: ${pending_payment_id})`,
+        moduleName: "Payment",
+        actionPerformed: `Recorded payment of ₹${amount} for student ${studentNameForLog} (Pending Payment ID: ${pending_payment_id})`,
         ipAddress: req.ip,
       }).catch(err => console.error("Audit log failed:", err.message));
     } 
@@ -103,8 +108,8 @@ export const createPayment = async (req, res) => {
         createAuditLog({
           userId: req.user._id,
           userName: req.user.name || "Admin",
-          moduleName: "Student Payment",
-          actionPerformed: `Recorded uniform fees payment of ₹${amount} for student ${student_id}`,
+          moduleName: "Payment",
+          actionPerformed: `Recorded uniform fees payment of ₹${amount} for student ${studentNameForLog}`,
           ipAddress: req.ip,
         }).catch(err => console.error("Audit log failed:", err.message));
       } else {
@@ -148,8 +153,8 @@ export const createPayment = async (req, res) => {
       createAuditLog({
         userId: req.user._id,
         userName: req.user.name || "Admin",
-        moduleName: "Student Payment",
-        actionPerformed: `Recorded payment of ₹${amount} for student ${student_id}`,
+        moduleName: "Payment",
+        actionPerformed: `Recorded payment of ₹${amount} for student ${studentNameForLog}`,
         ipAddress: req.ip,
       }).catch(err => console.error("Audit log failed:", err.message));
     }
@@ -229,109 +234,139 @@ export const createPayment = async (req, res) => {
   }
 };
 
-// GET ALL PAYMENTS
+// GET ALL PAYMENTS (Updated with Pagination)
 export const getPayments = async (req, res) => {
- try {
- const { search, course, session, currentYear, currentSem } = req.query;
- 
- console.log('=== PAYMENT FILTER DEBUG ===');
- 
- let pipeline = [];
- pipeline.push({
- $lookup: {
- from: 'students',
- localField: 'student_id',
- foreignField: '_id',
- as: 'studentData'
- }
- });
+  try {
+    const { 
+      search, 
+      course, 
+      session, 
+      currentYear, 
+      currentSem,
+      page = 1,
+      limit = 50 
+    } = req.query;
 
- let matchConditions = {};
- if (search && search.trim()) {
- matchConditions['studentData.full_name'] = { $regex: search.trim(), $options: 'i' };
- }
- 
- if (course && course !== 'all' && mongoose.Types.ObjectId.isValid(course)) {
- matchConditions['studentData.course_id'] = new mongoose.Types.ObjectId(course);
- }
- 
- if (session && session !== 'all') {
- matchConditions['studentData.session'] = session;
- }
- 
- if (currentYear && currentYear !== 'all') {
- matchConditions['studentData.currentYear'] = parseInt(currentYear);
- }
+    console.log('=== PAYMENT FILTER DEBUG ===');
 
- if (currentSem && currentSem !== 'all') {
- matchConditions['studentData.currentSem'] = parseInt(currentSem);
- }
+    let pipeline = [];
+    
+    // 1. Lookup student data
+    pipeline.push({
+      $lookup: {
+        from: 'students',
+        localField: 'student_id',
+        foreignField: '_id',
+        as: 'studentData'
+      }
+    });
 
- if (Object.keys(matchConditions).length > 0) {
- pipeline.push({ $match: matchConditions });
- }
+    // 2. Setup match conditions
+    let matchConditions = {};
+    if (search && search.trim()) {
+      matchConditions['studentData.full_name'] = { $regex: search.trim(), $options: 'i' };
+    }
+    
+    if (course && course !== 'all' && mongoose.Types.ObjectId.isValid(course)) {
+      matchConditions['studentData.course_id'] = new mongoose.Types.ObjectId(course);
+    }
+    
+    if (session && session !== 'all') {
+      matchConditions['studentData.session'] = session;
+    }
+    
+    if (currentYear && currentYear !== 'all') {
+      matchConditions['studentData.currentYear'] = parseInt(currentYear);
+    }
 
- pipeline.push(
- { $sort: { created_at: -1, payment_date: -1 } },
- { $unwind: { path: '$studentData', preserveNullAndEmptyArrays: true } },
- {
- $project: {
- _id: 1,
- student_id: {
-    _id: '$studentData._id',
-    full_name: { $ifNull: ['$studentData.full_name', '$studentData.name'] },
-    name: '$studentData.name',
-    admission_no: '$studentData.admission_no',
-    email: '$studentData.email',
-    session: '$studentData.session',
-    currentYear: '$studentData.currentYear',
-    currentSem: '$studentData.currentSem',
-    course_id: '$studentData.course_id'
- },
- fee_structure_id: 1,
- installment_id: 1,
- receipt_id: 1,
- payment_date: 1,
- amount: 1,
- payment_mode: 1,
- transaction_reference: 1,
- bank_name: 1,
- remarks: 1,
- entered_by: 1,
- verified_by: 1,
- created_at: 1,
- updated_at: 1
- }
- }
- );
- const payments = await StudentPayment.aggregate(pipeline);
+    if (currentSem && currentSem !== 'all') {
+      matchConditions['studentData.currentSem'] = parseInt(currentSem);
+    }
 
- res.status(200).json({
- success: true,
- count: payments.length,
- data: payments,
- });
- } catch (error) {
- console.error("Get Payments Controller Error:", error);
- res.status(500).json({ success: false, message: error.message });
- }
+    if (Object.keys(matchConditions).length > 0) {
+      pipeline.push({ $match: matchConditions });
+    }
+
+    // --- PAGINATION LOGIC START ---
+    
+    // Count total documents after filtering
+    const countPipeline = [...pipeline, { $count: "total" }];
+    const countResult = await StudentPayment.aggregate(countPipeline);
+    const totalPayments = countResult.length > 0 ? countResult[0].total : 0;
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    
+    // Sorting, Unwinding and Projecting
+    pipeline.push(
+      { $sort: { created_at: -1, payment_date: -1 } },
+      { $unwind: { path: '$studentData', preserveNullAndEmptyArrays: true } },
+      { $skip: skip },
+      { $limit: parseInt(limit) },
+      {
+        $project: {
+          _id: 1,
+          student_id: {
+            _id: '$studentData._id',
+            full_name: { $ifNull: ['$studentData.full_name', '$studentData.name'] },
+            name: '$studentData.name',
+            admission_no: '$studentData.admission_no',
+            email: '$studentData.email',
+            session: '$studentData.session',
+            currentYear: '$studentData.currentYear',
+            currentSem: '$studentData.currentSem',
+            course_id: '$studentData.course_id'
+          },
+          fee_structure_id: 1,
+          installment_id: 1,
+          receipt_id: 1,
+          payment_date: 1,
+          amount: 1,
+          payment_mode: 1,
+          transaction_reference: 1,
+          bank_name: 1,
+          remarks: 1,
+          entered_by: 1,
+          verified_by: 1,
+          created_at: 1,
+          updated_at: 1
+        }
+      }
+    );
+
+    // --- PAGINATION LOGIC END ---
+
+    const payments = await StudentPayment.aggregate(pipeline);
+
+    res.status(200).json({
+      success: true,
+      count: payments.length,
+      total: totalPayments,
+      page: parseInt(page),
+      pages: Math.ceil(totalPayments / parseInt(limit)),
+      data: payments,
+    });
+  } catch (error) {
+    console.error("Get Payments Controller Error:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
 };
 
 // GET PAYMENT BY ID
-export const getPaymentById = async (req, res) => { try {
- const payment = await StudentPayment.findById(req.params.id)
- .populate("student_id", "full_name name admission_no")
- .populate("fee_structure_id")
- .populate("installment_id");
+export const getPaymentById = async (req, res) => { 
+  try {
+    const payment = await StudentPayment.findById(req.params.id)
+      .populate("student_id", "full_name name admission_no")
+      .populate("fee_structure_id")
+      .populate("installment_id");
 
- if (!payment) {
- return res.status(404).json({ success: false, message: "Payment not found" });
- }
+    if (!payment) {
+      return res.status(404).json({ success: false, message: "Payment not found" });
+    }
 
- res.status(200).json({ success: true, data: payment });
-} catch (error) {
- res.status(500).json({ success: false, message: error.message });
- }
+    res.status(200).json({ success: true, data: payment });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
 };
 
 // UPDATE PAYMENT
@@ -339,6 +374,10 @@ export const updatePayment = async (req, res) => {
   try {
     const oldPayment = await StudentPayment.findById(req.params.id);
     if (!oldPayment) return res.status(404).json({ success: false, message: "Payment not found" });
+
+    // Fetch Student Name for Audit Log
+    const student = await Student.findById(oldPayment.student_id);
+    const studentName = student ? student.full_name : oldPayment.student_id;
 
     const updatedPayment = await StudentPayment.findByIdAndUpdate(req.params.id, req.body, { returnDocument: 'after' });
 
@@ -364,6 +403,16 @@ export const updatePayment = async (req, res) => {
         );
       }
     }
+
+    // Audit Log for Update
+    createAuditLog({
+      userId: req.user._id,
+      userName: req.user.name || "Admin",
+      moduleName: "Payment",
+      actionPerformed: `Updated payment record for student ${studentName}`,
+      ipAddress: req.ip,
+    }).catch(err => console.error("Audit log failed:", err.message));
+
     res.status(200).json({ success: true, data: updatedPayment });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -375,6 +424,10 @@ export const deletePayment = async (req, res) => {
   try {
     const payment = await StudentPayment.findById(req.params.id);
     if (!payment) return res.status(404).json({ success: false, message: "Payment not found" });
+
+    // Fetch Student Name for Audit Log
+    const student = await Student.findById(payment.student_id);
+    const studentName = student ? student.full_name : payment.student_id;
 
     if (payment.installment_id) {
       const instDoc = await StudentFeeInstallment.findOne({ 'installments._id': payment.installment_id });
@@ -396,7 +449,18 @@ export const deletePayment = async (req, res) => {
         );
       }
     }
+
     await StudentPayment.findByIdAndDelete(req.params.id);
+
+    // Audit Log for Delete
+    createAuditLog({
+      userId: req.user._id,
+      userName: req.user.name || "Admin",
+      moduleName: "Payment",
+      actionPerformed: `Deleted payment of ₹${payment.amount} for student ${studentName}`,
+      ipAddress: req.ip,
+    }).catch(err => console.error("Audit log failed:", err.message));
+
     res.status(200).json({ success: true, message: "Payment deleted and ledger reversed" });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

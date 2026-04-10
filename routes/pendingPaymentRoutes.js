@@ -11,25 +11,29 @@ import {
 
 const router = express.Router();
 
-// Apply authentication middleware to all routes
-// router.use(protect);
+/**
+ * 🔹 CRITICAL: Authentication Middleware enable kar diya hai.
+ * Iske bina Audit Logs mein User ID nahi jayegi aur error aayega.
+ */
+router.use(protect);
 
-// POST /api/pending-payments - Create new pending payment
-router.post('/', createPendingPayment);
-
-// GET /api/pending-payments/summary - Get pending payments summary
+// 1. GET /api/pending-payments/summary - Get pending payments summary
+// (Ise upar rakhna zaroori hai takki ye /:id se clash na kare)
 router.get('/summary', getPendingPaymentsSummary);
 
-// GET /api/pending-payments - Get all pending payments
+// 2. GET /api/pending-payments - Get all pending payments (with filtering & pagination)
 router.get('/', getPendingPayments);
 
-// GET /api/pending-payments/:id - Get pending payment by ID
+// 3. POST /api/pending-payments - Create new pending payment
+router.post('/', createPendingPayment);
+
+// 4. GET /api/pending-payments/:id - Get pending payment by ID
 router.get('/:id', getPendingPaymentById);
 
-// PUT /api/pending-payments/:id - Update pending payment
+// 5. PUT /api/pending-payments/:id - Update pending payment
 router.put('/:id', updatePendingPayment);
 
-// DELETE /api/pending-payments/:id - Delete pending payment
+// 6. DELETE /api/pending-payments/:id - Delete pending payment
 router.delete('/:id', deletePendingPayment);
 
 export default router;
