@@ -1,7 +1,7 @@
 import Student from "../models/studentModel.js";
 import Course from "../models/courseModel.js";
 import StudentFeeInstallment from "../models/studentFeeInstallmentModel.js"; // Added for fee data
-import FeeStructure from "../models/studentfeeStructureModel.js"; // Added for structure data
+import FeeStructure from "../models/studentFeeStructureModel.js"; // Added for structure data
 import { createAuditLog } from "../services/auditLogService.js";
 
 // 🔹 Auto-generate student IDs
