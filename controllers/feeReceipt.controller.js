@@ -1,6 +1,7 @@
 import FeeReceipt from "../models/feeReceipt.model.js";
 import Student from "../models/studentModel.js";
 import { generateReceiptPDF } from "../services/receiptPdf.service.js";
+import { createAuditLog } from "../services/auditLogService.js";
 
 // GENERATE RECEIPT NUMBER
 const generateReceiptNo = async () => {
@@ -19,9 +20,22 @@ export const createReceipt = async (req, res) => {
   try {
     const receiptNo = await generateReceiptNo();
 
+    // 1. Student ka naam nikaalein taaki Audit Log mein ID na dikhe
+    const studentDoc = await Student.findById(req.body.student_id);
+    const studentName = studentDoc ? studentDoc.full_name : "Unknown Student";
+
     const receipt = await FeeReceipt.create({
       ...req.body,
       receipt_no: receiptNo,
+    });
+
+    // 2. 🔹 MANUAL AUDIT LOG (Ab Dashboard par sahi naam aayega)
+    await createAuditLog({
+      userId: req.user?._id,
+      userName: req.user?.name,
+      moduleName: "FEE MODULE",
+      actionPerformed: `Created fee receipt for student ${studentName}`, 
+      ipAddress: req.ip || "0.0.0.0",
     });
 
     res.status(201).json({
@@ -88,7 +102,8 @@ export const getReceiptById = async (req, res) => {
 // REPRINT RECEIPT
 export const reprintReceipt = async (req, res) => {
   try {
-    const receipt = await FeeReceipt.findById(req.params.id);
+    const receipt = await FeeReceipt.findById(req.params.id)
+      .populate("student_id", "full_name"); // Populating for log
 
     if (!receipt) {
       return res.status(404).json({
@@ -99,6 +114,15 @@ export const reprintReceipt = async (req, res) => {
 
     receipt.reprint_count += 1;
     await receipt.save();
+
+    // 🔹 Log for Reprint
+    await createAuditLog({
+      userId: req.user?._id,
+      userName: req.user?.name,
+      moduleName: "FEE MODULE",
+      actionPerformed: `Reprinted receipt for student ${receipt.student_id?.full_name || "N/A"}`,
+      ipAddress: req.ip,
+    });
 
     res.json({
       success: true,
@@ -144,7 +168,8 @@ export const requestCorrection = async (req, res) => {
 // CANCEL RECEIPT
 export const cancelReceipt = async (req, res) => {
   try {
-    const receipt = await FeeReceipt.findById(req.params.id);
+    // 1. Yahan populate add kiya hai taaki student ka naam mil sake
+    const receipt = await FeeReceipt.findById(req.params.id).populate("student_id", "full_name");
 
     if (!receipt) {
       return res.status(404).json({
@@ -155,6 +180,15 @@ export const cancelReceipt = async (req, res) => {
 
     receipt.receipt_status = "cancelled";
     await receipt.save();
+
+    // 🔹 Log for Cancellation (Ab naam ke saath aayega)
+    await createAuditLog({
+      userId: req.user?._id,
+      userName: req.user?.name,
+      moduleName: "FEE MODULE",
+      actionPerformed: `Cancelled receipt no: ${receipt.receipt_no} for student ${receipt.student_id?.full_name || "N/A"}`,
+      ipAddress: req.ip,
+    });
 
     res.json({
       success: true,

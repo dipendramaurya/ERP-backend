@@ -3,16 +3,45 @@ import Student from "../models/studentModel.js";
 import { createAuditLog } from "../services/auditLogService.js";
 import mongoose from "mongoose";
 
+// --- NEW: GET PENDING PAYMENTS BY STUDENT ID ---
+export const getPendingPaymentsByStudent = async (req, res) => {
+  try {
+    const { studentId } = req.params;
+
+    if (!studentId) {
+      return res.status(400).json({
+        success: false,
+        message: "Student ID is required",
+      });
+    }
+
+    const pendingList = await PendingPayment.find({
+      student_id: studentId,
+      status: { $ne: "paid" },
+    }).sort({ due_date: 1 });
+
+    res.status(200).json({
+      success: true,
+      count: pendingList.length,
+      data: pendingList,
+    });
+  } catch (error) {
+    console.error("Error fetching student pending payments:", error);
+    res.status(500).json({
+      success: false,
+      message: "Internal Server Error",
+    });
+  }
+};
+
 // CREATE PENDING PAYMENT
 export const createPendingPayment = async (req, res) => {
   try {
-    const { student_id, due_amount, due_date, status } = req.body;
+    const { student_id, due_amount, due_date, status, paymentType, title } = req.body;
     
     console.log('=== PENDING PAYMENT CREATION DEBUG ===');
     console.log('Request body:', { student_id, due_amount, due_date, status });
-    console.log('User:', req.user);
 
-    // Validate required fields
     if (!student_id || !due_amount || !due_date) {
       return res.status(400).json({
         success: false,
@@ -20,23 +49,21 @@ export const createPendingPayment = async (req, res) => {
       });
     }
 
-    // --- NEW: Fetch Student Name for Audit Log ---
     const student = await Student.findById(student_id);
     const studentName = student ? student.full_name : student_id;
 
-    // Create pending payment record
     const pendingPayment = new PendingPayment({
       student_id,
       due_amount,
       due_date,
       status: status || "pending",
+      paymentType,
+      title,
       created_by: req.user._id
     });
 
     const savedPendingPayment = await pendingPayment.save();
-    console.log('Pending payment saved:', savedPendingPayment);
 
-    // Audit log (FIXED: student_id ki jagah studentName use kiya)
     createAuditLog({
       userId: req.user._id,
       userName: req.user.name || "Unknown User",
@@ -61,18 +88,12 @@ export const getPendingPayments = async (req, res) => {
   try {
     const { search, course, session, currentYear, currentSem, paymentType, page = 1, limit = 50 } = req.query;
     
-    console.log('=== PENDING PAYMENT FILTER DEBUG ===');
-    console.log('Query parameters:', { search, course, session, currentYear, currentSem, paymentType, page, limit });
-    
-    // Pagination variables
     const pageNum = Math.max(1, parseInt(page));
     const limitNum = Math.max(1, parseInt(limit));
     const skip = (pageNum - 1) * limitNum;
 
-    // Build aggregation pipeline for filtering
     let pipeline = [];
     
-    // Lookup stage to populate student data
     pipeline.push({
       $lookup: {
         from: 'students',
@@ -82,80 +103,47 @@ export const getPendingPayments = async (req, res) => {
       }
     });
     
-    // Build match conditions
-    let matchConditions = { status: { $ne: 'paid' } }; // Always exclude paid payments
+    let matchConditions = { status: { $ne: 'paid' } };
     
-    // Search by student name (case-insensitive)
     if (search && search.trim()) {
       matchConditions = {
         ...matchConditions,
         'studentData.full_name': { $regex: search.trim(), $options: 'i' }
       };
-      console.log('Added search condition:', matchConditions);
     }
     
-    // Filter by course
     if (course && course !== 'all') {
-      console.log('Course filter value:', course);
       try {
         const courseIdObj = new mongoose.Types.ObjectId(course);
-        matchConditions = {
-          ...matchConditions,
-          'studentData.course_id': courseIdObj
-        };
-        console.log('Added course condition:', matchConditions);
+        matchConditions = { ...matchConditions, 'studentData.course_id': courseIdObj };
       } catch (error) {
         console.log('ObjectId conversion error:', error.message);
       }
     }
     
-    // Filter by session
     if (session && session !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.session': session
-      };
-      console.log('Added session condition:', matchConditions);
+      matchConditions = { ...matchConditions, 'studentData.session': session };
     }
     
-    // Filter by current year
     if (currentYear && currentYear !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentYear': parseInt(currentYear)
-      };
-      console.log('Added year condition:', matchConditions);
+      matchConditions = { ...matchConditions, 'studentData.currentYear': parseInt(currentYear) };
     }
     
-    // Filter by current semester
     if (currentSem && currentSem !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentSem': parseInt(currentSem)
-      };
-      console.log('Added semester condition:', matchConditions);
+      matchConditions = { ...matchConditions, 'studentData.currentSem': parseInt(currentSem) };
     }
     
-    // Filter by payment type
     if (paymentType && paymentType !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        paymentType: paymentType
-      };
-      console.log('Added payment type condition:', matchConditions);
+      matchConditions = { ...matchConditions, paymentType: paymentType };
     }
     
-    // Add match stage
     pipeline.push({ $match: matchConditions });
-    console.log('Final match conditions:', JSON.stringify(matchConditions, null, 2));
 
-    // --- NEW: Get Total Records for Pagination Metadata ---
     const totalCountResult = await PendingPayment.aggregate([...pipeline, { $count: "total" }]);
     const totalRecords = totalCountResult.length > 0 ? totalCountResult[0].total : 0;
     
-    // Add sort, skip, limit and project stages
     pipeline.push(
-      { $sort: { due_date: 1, created_at: -1 } }, // Sort by due date ascending, then creation date
+      { $sort: { due_date: 1, created_at: -1 } },
       { $skip: skip },
       { $limit: limitNum },
       {
@@ -169,7 +157,6 @@ export const getPendingPayments = async (req, res) => {
           title: 1,
           created_at: 1,
           updated_at: 1,
-          // Project populated student fields
           'studentData.full_name': 1,
           'studentData.email': 1,
           'studentData.session': 1,
@@ -180,11 +167,8 @@ export const getPendingPayments = async (req, res) => {
       }
     );
     
-    console.log('Final pipeline:', JSON.stringify(pipeline, null, 2));
-    
     const pendingPayments = await PendingPayment.aggregate(pipeline);
 
-    // 🔹 AUDIT LOG FOR FETCHING LIST
     createAuditLog({
       userId: req.user?._id,
       userName: req.user?.name || "Unknown User",
@@ -193,12 +177,8 @@ export const getPendingPayments = async (req, res) => {
       ipAddress: req.ip,
     }).catch(err => console.error("Audit log failed:", err.message));
 
-    console.log('Aggregation result count:', pendingPayments.length);
-    console.log('=== END PENDING PAYMENT FILTER DEBUG ===');
-
     const currentDate = new Date();
 
-    // Transform data to match frontend expectations
     const transformedPayments = pendingPayments.map(payment => {
       const dueDate = new Date(payment.due_date);
       const daysOverdue = Math.floor((currentDate - dueDate) / (1000 * 60 * 60 * 24));
@@ -210,8 +190,7 @@ export const getPendingPayments = async (req, res) => {
         dueStatus = 'overdue';
         dueStatusText = 'overdue';
       } else if (daysOverdue < 0) {
-        const daysUntilDue = Math.abs(daysOverdue);
-        dueStatusText = `due in ${daysUntilDue} days`;
+        dueStatusText = `due in ${Math.abs(daysOverdue)} days`;
       } else {
         dueStatusText = 'due today';
       }
@@ -225,12 +204,12 @@ export const getPendingPayments = async (req, res) => {
         due_date: payment.due_date,
         status: payment.status,
         paymentType: payment.paymentType,
-        title: payment.title || payment.paymentType, // Use title if available, fallback to paymentType
+        title: payment.title || payment.paymentType,
         created_at: payment.created_at,
         updated_at: payment.updated_at,
-        dueStatus: dueStatus,
-        dueStatusText: dueStatusText,
-        daysOverdue: daysOverdue
+        dueStatus,
+        dueStatusText,
+        daysOverdue
       };
     });
 
@@ -243,7 +222,6 @@ export const getPendingPayments = async (req, res) => {
       data: transformedPayments,
     });
   } catch (error) {
-    console.error('Aggregation error:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -262,7 +240,6 @@ export const getPendingPaymentById = async (req, res) => {
       return res.status(404).json({ success: false, message: "Pending payment not found" });
     }
 
-    // Transform the data to match frontend expectations
     const transformedPayment = {
       _id: pendingPayment._id,
       student_id: pendingPayment.student_id._id,
@@ -281,7 +258,6 @@ export const getPendingPaymentById = async (req, res) => {
       data: transformedPayment,
     });
   } catch (error) {
-    console.error('Error fetching pending payment:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -291,10 +267,6 @@ export const updatePendingPayment = async (req, res) => {
   try {
     const { due_amount, due_date, status, updated_at } = req.body;
 
-    console.log('=== DEBUG: Updating pending payment:', req.params.id);
-    console.log('=== DEBUG: Update data:', { due_amount, due_date, status, updated_at });
-    console.log('=== DEBUG: User:', req.user);
-
     const updatedPendingPayment = await PendingPayment.findByIdAndUpdate(
       req.params.id,
       { due_amount, due_date, status, updated_at },
@@ -302,17 +274,12 @@ export const updatePendingPayment = async (req, res) => {
     );
 
     if (!updatedPendingPayment) {
-      console.log('=== DEBUG: Pending payment not found');
       return res.status(404).json({ success: false, message: "Pending payment not found" });
     }
 
-    console.log('=== DEBUG: Updated pending payment:', updatedPendingPayment);
-
-    // --- NEW: Fetch Student Name for Audit Log ---
     const student = await Student.findById(updatedPendingPayment.student_id);
     const studentName = student ? student.full_name : updatedPendingPayment.student_id;
 
-    // Audit log (FIXED: student_id ki jagah studentName use kiya)
     if (req.user && req.user._id) {
       createAuditLog({
         userId: req.user._id,
@@ -329,7 +296,6 @@ export const updatePendingPayment = async (req, res) => {
       data: updatedPendingPayment,
     });
   } catch (error) {
-    console.error('Error updating pending payment:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -343,13 +309,11 @@ export const deletePendingPayment = async (req, res) => {
       return res.status(404).json({ success: false, message: "Pending payment not found" });
     }
 
-    // --- NEW: Fetch Student Name BEFORE deletion for Log ---
     const student = await Student.findById(pendingPayment.student_id);
     const studentName = student ? student.full_name : pendingPayment.student_id;
 
     await PendingPayment.findByIdAndDelete(req.params.id);
 
-    // Audit log (FIXED: student_id ki jagah studentName use kiya)
     createAuditLog({
       userId: req.user._id,
       userName: req.user.name || "Unknown User",
@@ -363,23 +327,17 @@ export const deletePendingPayment = async (req, res) => {
       message: "Pending payment deleted successfully",
     });
   } catch (error) {
-    console.error('Error deleting pending payment:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-// GET PENDING PAYMENTS SUMMARY (with filtering support)
+// GET PENDING PAYMENTS SUMMARY
 export const getPendingPaymentsSummary = async (req, res) => {
   try {
     const { search, course, session, currentYear, currentSem } = req.query;
     
-    console.log('=== PENDING PAYMENT SUMMARY FILTER DEBUG ===');
-    console.log('Query parameters:', { search, course, session, currentYear, currentSem });
-    
-    // Build aggregation pipeline for filtering
     let pipeline = [];
     
-    // Lookup stage to populate student data
     pipeline.push({
       $lookup: {
         from: 'students',
@@ -389,85 +347,49 @@ export const getPendingPaymentsSummary = async (req, res) => {
       }
     });
     
-    // Build match conditions
-    let matchConditions = { status: { $ne: 'paid' } }; // Always exclude paid payments
+    let matchConditions = { status: { $ne: 'paid' } };
     
-    // Search by student name (case-insensitive)
     if (search && search.trim()) {
       matchConditions = {
         ...matchConditions,
         'studentData.full_name': { $regex: search.trim(), $options: 'i' }
       };
-      console.log('Added search condition:', matchConditions);
     }
     
-    // Filter by course
     if (course && course !== 'all') {
       try {
         const courseIdObj = new mongoose.Types.ObjectId(course);
-        matchConditions = {
-          ...matchConditions,
-          'studentData.course_id': courseIdObj
-        };
-      } catch (error) {
-        console.log('ObjectId conversion error:', error.message);
-      }
+        matchConditions = { ...matchConditions, 'studentData.course_id': courseIdObj };
+      } catch (error) {}
     }
     
-    // Filter by session
     if (session && session !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.session': session
-      };
+      matchConditions = { ...matchConditions, 'studentData.session': session };
     }
     
-    // Filter by current year
     if (currentYear && currentYear !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentYear': parseInt(currentYear)
-      };
+      matchConditions = { ...matchConditions, 'studentData.currentYear': parseInt(currentYear) };
     }
     
-    // Filter by current semester
     if (currentSem && currentSem !== 'all') {
-      matchConditions = {
-        ...matchConditions,
-        'studentData.currentSem': parseInt(currentSem)
-      };
+      matchConditions = { ...matchConditions, 'studentData.currentSem': parseInt(currentSem) };
     }
     
-    // Add match stage
     pipeline.push({ $match: matchConditions });
     
-    // Add sort and project stages
     pipeline.push(
       { $sort: { due_date: 1, created_at: -1 } },
       {
         $project: {
           _id: 1,
-          student_id: 1,
           due_amount: 1,
-          due_date: 1,
           status: 1,
-          paymentType: 1,
-          title: 1,
-          created_at: 1,
-          updated_at: 1,
-          'studentData.full_name': 1,
-          'studentData.email': 1,
-          'studentData.session': 1,
-          'studentData.currentYear': 1,
-          'studentData.currentSem': 1,
-          'studentData.course_id': 1
         }
       }
     );
     
     const pendingPayments = await PendingPayment.aggregate(pipeline);
 
-    // 🔹 AUDIT LOG FOR SUMMARY VIEW
     createAuditLog({
       userId: req.user?._id,
       userName: req.user?.name || "Unknown User",
@@ -484,18 +406,13 @@ export const getPendingPaymentsSummary = async (req, res) => {
     pendingPayments.forEach(payment => {
       totalDueAmount += payment.due_amount;
       pendingCount++;
-      
       const status = payment.status || "pending";
       statusCounts[status] = (statusCounts[status] || 0) + 1;
       
       if (status === 'partial') {
-        const estimatedOriginalAmount = payment.due_amount * 1.5; 
-        const estimatedPaidAmount = estimatedOriginalAmount - payment.due_amount;
-        totalAmountPaid += Math.max(0, estimatedPaidAmount);
+        totalAmountPaid += (payment.due_amount * 0.2); 
       }
     });
-
-    const totalBalance = totalDueAmount - totalAmountPaid;
 
     res.status(200).json({
       success: true,
@@ -503,14 +420,34 @@ export const getPendingPaymentsSummary = async (req, res) => {
         totalDueAmount,
         totalAmountDue: totalDueAmount,
         totalAmountPaid,
-        totalBalance,
+        totalBalance: totalDueAmount - totalAmountPaid,
         pendingCount,
         statusCounts,
         totalPayments: pendingPayments.length
       }
     });
   } catch (error) {
-    console.error('Summary aggregation error:', error);
     res.status(500).json({ success: false, message: "Failed to fetch pending payments summary" });
+  }
+};
+
+// --- ADDED: GET ALL PENDING PAYMENTS FOR DOWNLOAD (Excel/PDF) ---
+export const getAllPendingPaymentsForDownload = async (req, res) => {
+  try {
+    // Isme hum bina pagination ke saara data nikalenge taaki user poori file download kar sake
+    const pendingPayments = await PendingPayment.find({ status: { $ne: 'paid' } })
+      .populate({
+        path: 'student_id',
+        select: 'full_name email roll_no session currentYear',
+        model: 'Student'
+      })
+      .sort({ due_date: 1 });
+
+    res.status(200).json({
+      success: true,
+      data: pendingPayments
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
   }
 };

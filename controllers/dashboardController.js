@@ -179,15 +179,21 @@ const getFeeCollectionData = async (req, res) => {
   }
 };
 
+// --- FIX STARTS HERE ---
 // Get monthly collection trend data
 const getMonthlyCollectionData = async (req, res) => {
   try {
     const monthlyData = [];
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     
+    // Loop back 6 months from the current date
     for (let i = 5; i >= 0; i--) {
-      const startDate = new Date(new Date().getFullYear(), new Date().getMonth() - i, 1);
-      const endDate = new Date(new Date().getFullYear(), new Date().getMonth() - i + 1, 0);
+      const now = new Date();
+      // Har iteration mein i months piche jao taaki data sahi order mein aaye
+      const targetMonthDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      
+      const startDate = new Date(targetMonthDate.getFullYear(), targetMonthDate.getMonth(), 1);
+      const endDate = new Date(targetMonthDate.getFullYear(), targetMonthDate.getMonth() + 1, 0, 23, 59, 59);
       
       const monthlyStats = await StudentFeeInstallment.aggregate([
         {
@@ -208,10 +214,12 @@ const getMonthlyCollectionData = async (req, res) => {
       ]);
 
       const collected = monthlyStats[0]?.collected || 0;
-      const target = monthlyStats[0]?.target || 150000; // Use actual target or fallback
+      // Target ko logically handle kiya, agar data nahi hai toh 0 ya koi base value
+      const target = monthlyStats[0]?.target || 0; 
 
       monthlyData.push({
-        month: months[5 - i],
+        // Dynamic month name based on targetMonthDate
+        month: monthNames[targetMonthDate.getMonth()], 
         collected,
         target
       });
@@ -229,6 +237,7 @@ const getMonthlyCollectionData = async (req, res) => {
     });
   }
 };
+// --- FIX ENDS HERE ---
 
 export {
   getDashboardStats,

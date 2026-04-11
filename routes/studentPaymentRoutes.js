@@ -5,12 +5,17 @@ import {
   getPayments,
   getPaymentById,
   updatePayment,
-  deletePayment
+  deletePayment,
+  getPendingPaymentsByStudent // 
 } from "../controllers/studentPaymentController.js";
 
 import { protect, authorizePermission } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
+
+// --- NEW ROUTE FOR PENDING PAYMENTS ---
+
+router.get("/pending-payments/:studentId", protect, authorizePermission("Payments", "Record Payments"), getPendingPaymentsByStudent);
 
 // CREATE PAYMENT
 router.post("/", protect, authorizePermission("Payments", "Record Payments"), createPayment);

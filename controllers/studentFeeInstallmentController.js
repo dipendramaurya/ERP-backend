@@ -244,13 +244,21 @@ export const getInstallmentById = async (req, res) => {
   }
 };
 
-// UPDATE INSTALLMENT PLAN
+// UPDATE INSTALLMENT PLAN - FIXED
 export const updateInstallments = async (req, res) => {
   try {
+    const { id } = req.params;
+    
+    // Check if body is empty
+    if (!req.body || Object.keys(req.body).length === 0) {
+      return res.status(400).json({ success: false, message: "No data provided for update" });
+    }
+
+    // findByIdAndUpdate with $set ensures only provided fields are touched
     const updated = await StudentFeeInstallment.findByIdAndUpdate(
-      req.params.id,
-      req.body,
-      { new: true }
+      id,
+      { $set: req.body },
+      { new: true, runValidators: true }
     );
 
     if (!updated) {
@@ -264,7 +272,7 @@ export const updateInstallments = async (req, res) => {
     const studentDoc = await Student.findById(updated.student_id);
     const studentNameForLog = studentDoc ? studentDoc.full_name : updated.student_id;
 
-    // 🔹 AUDIT LOG: Update Plan (Fixed Module Name)
+    // 🔹 AUDIT LOG: Update Plan
     try {
       await createAuditLog({
         userId: req.user._id,
@@ -279,11 +287,12 @@ export const updateInstallments = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: "Installments updated",
+      message: "Installments updated successfully",
       data: updated
     });
 
   } catch (error) {
+    console.error("Update Controller Error:", error.message);
     res.status(500).json({
       success: false,
       message: error.message

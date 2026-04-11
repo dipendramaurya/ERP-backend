@@ -5,6 +5,8 @@ import { sendEmail } from "../config/brevo.js";
 import StudentPayment from "../models/studentPaymentModel.js";
 import Student from "../models/studentModel.js";
 import StudentSourceAttribution from "../models/studentSourceAttributionModel.js";
+// 🔹 IMPORT: Fee Ledger ke liye asli model
+import StudentFeeInstallment from "../models/studentFeeInstallmentModel.js"; 
 
 /**
  * @desc    Create a new approval request & Send OTP to ADMIN via Brevo
@@ -88,7 +90,7 @@ export const createApprovalRequest = async (req, res) => {
             console.error("<<<< ERROR: BREVO EMAIL FAILED >>>>", mailErr.message);
         }
 
-        // 3. AUDIT LOGGING (FIXED: Module Name is now dynamic)
+        // 3. AUDIT LOGGING
         try {
             await createAuditLog({
                 userId: req.user._id,
@@ -127,7 +129,10 @@ export const verifyAndExecuteApproval = async (req, res) => {
         if (new Date() > request.otpExpires) return res.status(400).json({ success: false, message: "OTP expired." });
 
         let executionMessage = "Action approved successfully.";
-        const normalizedModule = request.module?.toLowerCase();
+        // 🔹 1. TRIM and LOWERCASE for flexible matching
+        const normalizedModule = request.module?.toLowerCase().trim();
+
+        console.log(`--- 🕵️ DEBUG: Execution Started for Module: "${normalizedModule}" ---`);
 
         // --- PAYLOAD CLEANING ---
         const rawData = request.payload?.newData || request.payload;
@@ -157,23 +162,18 @@ export const verifyAndExecuteApproval = async (req, res) => {
         let entityId = null;
         let studentNameForLog = "Unknown Student";
 
-        // Helper to get student name
         const fetchStudentName = async (id) => {
             if (!id) return "Unknown Student";
             const student = await Student.findById(id);
             return student ? student.full_name : "Unknown Student";
         };
 
+        // 1. PAYMENT MODULE
         if (normalizedModule === 'payment' || normalizedModule === 'payments') {
-            const paymentId = request.payload?.paymentId || request.payload?.oldData?.paymentId || request.payload?.oldData?._id || request.payload?.newData?.paymentId || request.payload?.newData?._id;
+            const paymentId = request.payload?.paymentId || request.payload?.oldData?._id || request.payload?.newData?._id;
             entityId = paymentId;
-            if (!paymentId) return res.status(400).json({ success: false, message: "Payment id is missing." });
-
-            // Fetch student name from payment record
             const paymentRecord = await StudentPayment.findById(paymentId);
-            if (paymentRecord) {
-                studentNameForLog = await fetchStudentName(paymentRecord.studentId);
-            }
+            if (paymentRecord) studentNameForLog = await fetchStudentName(paymentRecord.studentId);
 
             if (request.actionType === 'DELETE') {
                 await StudentPayment.findByIdAndDelete(paymentId);
@@ -184,25 +184,57 @@ export const verifyAndExecuteApproval = async (req, res) => {
             }
         }
 
+        // 2. SOURCE ATTRIBUTION MODULE
         else if (normalizedModule === 'source attribution') {
-            const attributionId = request.payload?.sourceAttributionId || request.payload?.oldData?.sourceAttributionId || request.payload?.newData?.sourceAttributionId;
+            const attributionId = request.payload?.sourceAttributionId || request.payload?.oldData?._id;
             entityId = attributionId;
-            if (!attributionId) return res.status(400).json({ success: false, message: "Source attribution id is missing." });
-
             const attrRecord = await StudentSourceAttribution.findById(attributionId);
-            if (attrRecord) {
-                studentNameForLog = await fetchStudentName(attrRecord.studentId);
-            }
-
+            if (attrRecord) studentNameForLog = await fetchStudentName(attrRecord.studentId);
             await StudentSourceAttribution.findByIdAndUpdate(attributionId, { $set: cleanedFields });
             executionMessage = "Source attribution updated successfully.";
         }
 
-        else if (normalizedModule === 'student' || normalizedModule === 'students' || normalizedModule === 'fee ledger' || normalizedModule === 'finance') {
+        // 3. 🚨 FEE LEDGER MODULE (FLEXIBLE MATCHING + LOGS)
+        else if (normalizedModule === 'fee ledger' || normalizedModule.includes('fee')) {
+            console.log("✅ FEE LEDGER BLOCK DETECTED");
+            
+            const ledgerId = request.payload?.ledgerId || request.payload?._id || request.payload?.oldData?._id;
+            entityId = ledgerId;
+            
+            console.log("Ledger ID:", ledgerId);
+
+            if (!ledgerId) {
+                return res.status(400).json({ success: false, message: "Ledger id is missing." });
+            }
+
+            const ledgerRecord = await StudentFeeInstallment.findById(ledgerId);
+            if (ledgerRecord) {
+                studentNameForLog = await fetchStudentName(ledgerRecord.student_id);
+            }
+
+            if (request.actionType === 'UPDATE') {
+                // Agar array comparison fail ho, toh backup rawData use karein
+                const updateData = Object.keys(cleanedFields).length > 0 ? cleanedFields : rawData;
+                
+                const updatedDoc = await StudentFeeInstallment.findByIdAndUpdate(
+                    ledgerId, 
+                    { $set: updateData },
+                    { new: true }
+                );
+
+                if (updatedDoc) {
+                    console.log("🚀 SUCCESS: DB UPDATED FOR FEE LEDGER");
+                    executionMessage = "Fee Ledger updated successfully.";
+                } else {
+                    console.error("❌ DB UPDATE FAILED: Result was null");
+                }
+            }
+        }
+
+        // 4. STUDENT MODULE
+        else if (normalizedModule === 'student' || normalizedModule === 'students' || normalizedModule === 'finance') {
             const studentId = request.payload?.studentId || request.targetStudents?.[0];
             entityId = studentId;
-            if (!studentId) return res.status(400).json({ success: false, message: "Student id is missing." });
-
             studentNameForLog = await fetchStudentName(studentId);
 
             if (request.actionType === 'DELETE') {
@@ -210,22 +242,23 @@ export const verifyAndExecuteApproval = async (req, res) => {
                 executionMessage = "Student record deleted successfully.";
             } else if (request.actionType === 'UPDATE') {
                 await Student.findByIdAndUpdate(studentId, { $set: cleanedFields });
-                executionMessage = normalizedModule.includes('fee') ? "Fee Ledger updated successfully." : "Student details updated successfully.";
+                executionMessage = "Student details updated successfully.";
             }
         }
 
-        // 4. Update Approval Status
+        // Finalize Approval
         request.status = 'APPROVED';
         request.approvalOTP = undefined;
         request.otpExpires = undefined;
         await request.save();
+        console.log("Approval status set to APPROVED.");
 
-        // 5. AUDIT LOGGING (FIXED: ID ki jagah Student Name use kiya hai)
+        // Audit Logging
         await createAuditLog({
             userId: req.user._id,
             userName: req.user.name,
             moduleName: request.module.toUpperCase(),
-            actionPerformed: `OTP Verified. Successfully executed ${request.actionType} for student ${studentNameForLog}.`,
+            actionPerformed: `OTP Verified. Executed ${request.actionType} for student ${studentNameForLog}.`,
             ipAddress: req.ip,
         }).catch(err => console.error("[Audit] Log failed:", err.message));
 
@@ -236,13 +269,13 @@ export const verifyAndExecuteApproval = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("[Verify] Critical Error:", error.message);
+        console.error("🔥 CRITICAL VERIFY ERROR:", error);
         res.status(500).json({ success: false, message: error.message });
     }
 };
 
 /**
- * @desc    Fetch all approval requests for history (Updated with Pagination)
+ * @desc    Fetch all approval requests for history
  */
 export const getAllApprovals = async (req, res) => {
     try {
@@ -257,14 +290,6 @@ export const getAllApprovals = async (req, res) => {
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(parseInt(limit));
-
-        createAuditLog({
-            userId: req.user._id,
-            userName: req.user.name,
-            moduleName: "APPROVALS",
-            actionPerformed: `Fetched approval requests history (Page: ${page})`,
-            ipAddress: req.ip,
-        }).catch(err => console.error("[Audit] Log failed:", err.message));
 
         res.status(200).json({
             success: true,

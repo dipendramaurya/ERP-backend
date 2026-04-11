@@ -6,34 +6,38 @@ import {
   getPendingPaymentById,
   updatePendingPayment,
   deletePendingPayment,
-  getPendingPaymentsSummary
+  getPendingPaymentsSummary,
+  getPendingPaymentsByStudent,
+  // 3. Sabhi records download karne ke liye naya controller function
+  getAllPendingPaymentsForDownload 
 } from '../controllers/pendingPaymentController.js';
 
 const router = express.Router();
 
-/**
- * 🔹 CRITICAL: Authentication Middleware enable kar diya hai.
- * Iske bina Audit Logs mein User ID nahi jayegi aur error aayega.
- */
+// Sabhi routes ko protect karein
 router.use(protect);
 
-// 1. GET /api/pending-payments/summary - Get pending payments summary
-// (Ise upar rakhna zaroori hai takki ye /:id se clash na kare)
+/**
+ * Zaroori Note: Specific routes (/student, /summary, /download-all) ko 
+ * hamesha generic routes (/:id) se upar rakhein.
+ */
+
+// 1. Student wise pending payments fetch karne ka route (Payment Entry dropdown ke liye)
+router.get('/student/:studentId', getPendingPaymentsByStudent);
+
+// 2. Dashboard cards ke liye summary data
 router.get('/summary', getPendingPaymentsSummary);
 
-// 2. GET /api/pending-payments - Get all pending payments (with filtering & pagination)
-router.get('/', getPendingPayments);
+// 3. PDF Download ke liye bina pagination wala data route
+router.get('/download-all', getAllPendingPaymentsForDownload);
 
-// 3. POST /api/pending-payments - Create new pending payment
+// 4. Standard CRUD operations
+router.get('/', getPendingPayments); // Isme pagination pehle se hoga
 router.post('/', createPendingPayment);
 
-// 4. GET /api/pending-payments/:id - Get pending payment by ID
+// ID based routes (Hamesha niche rakhein)
 router.get('/:id', getPendingPaymentById);
-
-// 5. PUT /api/pending-payments/:id - Update pending payment
 router.put('/:id', updatePendingPayment);
-
-// 6. DELETE /api/pending-payments/:id - Delete pending payment
 router.delete('/:id', deletePendingPayment);
 
 export default router;

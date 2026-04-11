@@ -234,6 +234,31 @@ export const createPayment = async (req, res) => {
   }
 };
 
+// --- NEW FUNCTION: GET PENDING PAYMENTS BY STUDENT ID ---
+export const getPendingPaymentsByStudent = async (req, res) => {
+  try {
+    const { studentId } = req.params;
+
+    if (!studentId) {
+      return res.status(400).json({ success: false, message: "Student ID is required" });
+    }
+
+    // Fetching only those payments that are not fully paid
+    const pendingList = await PendingPayment.find({
+      student_id: studentId,
+      status: { $in: ['pending', 'partial'] }
+    }).sort({ due_date: 1 });
+
+    res.status(200).json({
+      success: true,
+      data: pendingList
+    });
+  } catch (error) {
+    console.error("Error fetching student pending payments:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // GET ALL PAYMENTS (Updated with Pagination)
 export const getPayments = async (req, res) => {
   try {

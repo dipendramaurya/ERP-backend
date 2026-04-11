@@ -5,7 +5,6 @@ const feeReceiptItemSchema = new mongoose.Schema({
     type: String,
     required: true
   },
-
   amount: {
     type: Number,
     required: true
@@ -47,7 +46,6 @@ const feeReceiptSchema = new mongoose.Schema(
       enum: ["cash", "upi", "card", "bank_transfer", "cheque"]
     },
 
-   
     semester: {
       type: String,
       default: "I YEAR" 
@@ -88,5 +86,11 @@ const feeReceiptSchema = new mongoose.Schema(
     }
   }
 );
+
+/**
+ * ⚠️ FINAL CHECK:
+ * Is line ke niche koi bhi extra logic (like .post('save')) nahi hona chahiye.
+ * Hum log sirf Controller se audit log bhejenge.
+ */
 
 export default mongoose.model("FeeReceipt", feeReceiptSchema);
