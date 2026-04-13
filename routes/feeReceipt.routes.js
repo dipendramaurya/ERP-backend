@@ -10,18 +10,15 @@ import {
 } from "../controllers/feeReceipt.controller.js";
 
 import { protect, authorizePermission } from "../middleware/authMiddleware.js";
-import { auditLogMiddleware } from "../middleware/auditLogMiddleware.js";
 
 const router = express.Router();
 
-// CREATE RECEIPT WITH AUDIT LOG
+// CREATE RECEIPT
+// Middleware hata diya gaya hai kyunki controller manual logging handle kar raha hai
 router.post(
   "/",
   protect,
   authorizePermission("Payments", "Issue Fee Receipt"),
-  auditLogMiddleware("Fee Module", (req, res) => {
-    return `Created fee receipt for student ${req.body.student_id}`;
-  }),
   createReceipt
 );
 
@@ -39,9 +36,6 @@ router.post(
   "/reprint/:id",
   protect,
   authorizePermission("Payments", "Reprint Receipt"),
-  auditLogMiddleware("Fee Module", (req, res) => {
-    return `Reprinted fee receipt ${req.params.id}`;
-  }),
   reprintReceipt
 );
 
@@ -50,9 +44,6 @@ router.post(
   "/correction/:id",
   protect,
   authorizePermission("Pending Payments", "Request Receipt Correction"),
-  auditLogMiddleware("Fee Module", (req, res) => {
-    return `Requested correction on receipt ${req.params.id}`;
-  }),
   requestCorrection
 );
 
@@ -61,9 +52,6 @@ router.post(
   "/cancel/:id",
   protect,
   authorizePermission("Payments", "Delete Payment Record"),
-  auditLogMiddleware("Fee Module", (req, res) => {
-    return `Cancelled fee receipt ${req.params.id}`;
-  }),
   cancelReceipt
 );
 

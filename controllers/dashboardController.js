@@ -6,7 +6,7 @@ import User from '../models/userModel.js';
 // Get dashboard statistics
 const getDashboardStats = async (req, res) => {
   try {
-    // Get total students count
+    // Get total students count (Active students only)
     const totalStudents = await Student.countDocuments({ status: 'A' });
     
     // Get fee collection statistics
@@ -47,54 +47,54 @@ const getDashboardStats = async (req, res) => {
       secondary_source: { $exists: true, $ne: null }
     });
 
-    // Calculate trends (compare with previous month)
-    const lastMonth = new Date();
-    lastMonth.setMonth(lastMonth.getMonth() - 1);
+    // Trend calculation dates
+    const now = new Date();
+    const firstDayCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const firstDayLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const lastDayLastMonth = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
     
-    const previousMonthStats = await StudentFeeInstallment.aggregate([
+    // Current Month Collection
+    const currentMonthStats = await StudentFeeInstallment.aggregate([
+      { $unwind: '$installments' },
       {
         $match: {
-          created_at: { $gte: lastMonth, $lt: new Date() }
+          'updated_at': { $gte: firstDayCurrentMonth } // Filter by update date (payment date)
         }
-      },
-      {
-        $unwind: '$installments'
       },
       {
         $group: {
           _id: null,
-          totalCollected: { $sum: '$installments.amount_paid' }
+          total: { $sum: '$installments.amount_paid' }
         }
       }
     ]);
 
-    const currentMonthStats = await StudentFeeInstallment.aggregate([
+    // Previous Month Collection
+    const previousMonthStats = await StudentFeeInstallment.aggregate([
+      { $unwind: '$installments' },
       {
         $match: {
-          created_at: { $gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) }
+          'updated_at': { $gte: firstDayLastMonth, $lte: lastDayLastMonth }
         }
-      },
-      {
-        $unwind: '$installments'
       },
       {
         $group: {
           _id: null,
-          totalCollected: { $sum: '$installments.amount_paid' }
+          total: { $sum: '$installments.amount_paid' }
         }
       }
     ]);
 
     const stats = feeStats[0] || { totalCollected: 0, totalPending: 0, totalOverdue: 0 };
-    const prevMonthCollected = previousMonthStats[0]?.totalCollected || 0;
-    const currentMonthCollected = currentMonthStats[0]?.totalCollected || 0;
+    const prevMonthCollected = previousMonthStats[0]?.total || 0;
+    const currentMonthCollected = currentMonthStats[0]?.total || 0;
 
-    // Calculate trends
-    const studentTrend = totalStudents > 0 ? 12 : 0; // Mock trend for now
+    // Calculate trends logic
+    const studentTrend = totalStudents > 0 ? 12 : 0; 
     const feeTrend = prevMonthCollected > 0 ? 
-      Math.round(((currentMonthCollected - prevMonthCollected) / prevMonthCollected) * 100) : 8;
-    const pendingTrend = stats.totalPending > 0 ? -5 : 0; // Mock trend
-    const conflictTrend = openConflicts > 0 ? -3 : 0; // Mock trend
+      Math.round(((currentMonthCollected - prevMonthCollected) / prevMonthCollected) * 100) : (currentMonthCollected > 0 ? 100 : 0);
+    const pendingTrend = stats.totalPending > 0 ? -5 : 0; 
+    const conflictTrend = openConflicts > 0 ? -3 : 0; 
 
     res.json({
       success: true,
@@ -179,30 +179,27 @@ const getFeeCollectionData = async (req, res) => {
   }
 };
 
-// --- FIX STARTS HERE ---
 // Get monthly collection trend data
 const getMonthlyCollectionData = async (req, res) => {
   try {
     const monthlyData = [];
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    
-    // Loop back 6 months from the current date
+    const now = new Date();
+
     for (let i = 5; i >= 0; i--) {
-      const now = new Date();
-      // Har iteration mein i months piche jao taaki data sahi order mein aaye
       const targetMonthDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      
       const startDate = new Date(targetMonthDate.getFullYear(), targetMonthDate.getMonth(), 1);
       const endDate = new Date(targetMonthDate.getFullYear(), targetMonthDate.getMonth() + 1, 0, 23, 59, 59);
       
       const monthlyStats = await StudentFeeInstallment.aggregate([
         {
-          $match: {
-            created_at: { $gte: startDate, $lt: endDate }
-          }
+          $unwind: '$installments'
         },
         {
-          $unwind: '$installments'
+          $match: {
+            // Hum installments ke 'due_date' ya payment 'updated_at' ke basis par filter kar sakte hain
+            'installments.due_date': { $gte: startDate, $lte: endDate }
+          }
         },
         {
           $group: {
@@ -214,11 +211,9 @@ const getMonthlyCollectionData = async (req, res) => {
       ]);
 
       const collected = monthlyStats[0]?.collected || 0;
-      // Target ko logically handle kiya, agar data nahi hai toh 0 ya koi base value
       const target = monthlyStats[0]?.target || 0; 
 
       monthlyData.push({
-        // Dynamic month name based on targetMonthDate
         month: monthNames[targetMonthDate.getMonth()], 
         collected,
         target
@@ -237,7 +232,6 @@ const getMonthlyCollectionData = async (req, res) => {
     });
   }
 };
-// --- FIX ENDS HERE ---
 
 export {
   getDashboardStats,

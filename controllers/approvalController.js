@@ -22,11 +22,49 @@ export const createApprovalRequest = async (req, res) => {
             reason 
         } = req.body;
 
+        console.log(`--- 🚀 NEW APPROVAL REQUEST: ${module} ---`);
+        
+        // --- DYNAMIC TARGET STUDENT INFERENCE & CORRECTION ---
+        let finalTargetStudents = targetStudents || [];
+
+        // 🚨 CRITICAL FIX: Fee Ledger ke liye targetStudents ko Student ID se overwrite karna
+        if (module?.toLowerCase().includes('fee') || module === 'FeeLedger') {
+            console.log("🕵️ FeeLedger detected. Overriding targetStudents with actual Student ID...");
+            
+            // Sabse pehle payload.newData.student_id check karo (Best source)
+            const payloadStudentId = payload?.newData?.student_id || payload?.student_id || payload?.studentId;
+            
+            if (payloadStudentId && String(payloadStudentId).length === 24) {
+                finalTargetStudents = [String(payloadStudentId)];
+                console.log("✅ FIXED: Using Student ID from payload:", payloadStudentId);
+            } 
+            // Agar payload mein student_id nahi hai, toh Ledger ID se DB lookup karo
+            else {
+                const ledgerId = payload?.ledgerId || payload?._id || payload?.oldData?._id;
+                if (ledgerId && String(ledgerId).length === 24) {
+                    const ledgerDoc = await StudentFeeInstallment.findById(ledgerId);
+                    if (ledgerDoc && ledgerDoc.student_id) {
+                        finalTargetStudents = [String(ledgerDoc.student_id)];
+                        console.log("✅ FIXED: Fetched Student ID from DB via Ledger ID.");
+                    }
+                }
+            }
+        } 
+        // Baaki modules ke liye agar empty hai toh fallback
+        else if (finalTargetStudents.length === 0) {
+            const potentialId = payload?.studentId || payload?.student_id || payload?._id || payload?.oldData?._id;
+            if (potentialId && potentialId.length === 24) {
+                finalTargetStudents = [potentialId];
+                console.log("✅ Fallback: ID picked from payload.");
+            }
+        }
+
         // 1. Validation
-        if (!targetStudents || targetStudents.length === 0) {
+        if (!finalTargetStudents || finalTargetStudents.length === 0 || !finalTargetStudents[0]) {
+            console.error("❌ Validation Failed: No target student found.");
             return res.status(400).json({ 
                 success: false, 
-                message: "Please select at least one student." 
+                message: "Please select at least one student for this request." 
             });
         }
 
@@ -47,7 +85,7 @@ export const createApprovalRequest = async (req, res) => {
         // 2. Save Request to Database
         const newRequest = new Approval({
             requestedBy: req.user._id, 
-            targetStudents,
+            targetStudents: finalTargetStudents,
             module,
             actionType,
             payload,
@@ -57,6 +95,7 @@ export const createApprovalRequest = async (req, res) => {
         });
 
         const savedRequest = await newRequest.save();
+        console.log("💾 Request saved with targetStudents:", finalTargetStudents);
 
         // --- SEND EMAIL NOTIFICATION TO ADMIN VIA BREVO ---
         const emailSubject = `🚨 Approval Required: ${actionType} - LBS ERP`;
@@ -121,6 +160,8 @@ export const createApprovalRequest = async (req, res) => {
 export const verifyAndExecuteApproval = async (req, res) => {
     try {
         const { approvalId, otp } = req.body;
+        console.log(`--- 🔑 VERIFYING OTP for ID: ${approvalId} ---`);
+
         const request = await Approval.findById(approvalId);
 
         if (!request) return res.status(404).json({ success: false, message: "Approval request not found." });
@@ -129,10 +170,7 @@ export const verifyAndExecuteApproval = async (req, res) => {
         if (new Date() > request.otpExpires) return res.status(400).json({ success: false, message: "OTP expired." });
 
         let executionMessage = "Action approved successfully.";
-        // 🔹 1. TRIM and LOWERCASE for flexible matching
         const normalizedModule = request.module?.toLowerCase().trim();
-
-        console.log(`--- 🕵️ DEBUG: Execution Started for Module: "${normalizedModule}" ---`);
 
         // --- PAYLOAD CLEANING ---
         const rawData = request.payload?.newData || request.payload;
@@ -170,7 +208,7 @@ export const verifyAndExecuteApproval = async (req, res) => {
 
         // 1. PAYMENT MODULE
         if (normalizedModule === 'payment' || normalizedModule === 'payments') {
-            const paymentId = request.payload?.paymentId || request.payload?.oldData?._id || request.payload?.newData?._id;
+            const paymentId = request.payload?.paymentId || request.payload?._id || request.payload?.oldData?._id;
             entityId = paymentId;
             const paymentRecord = await StudentPayment.findById(paymentId);
             if (paymentRecord) studentNameForLog = await fetchStudentName(paymentRecord.studentId);
@@ -194,15 +232,12 @@ export const verifyAndExecuteApproval = async (req, res) => {
             executionMessage = "Source attribution updated successfully.";
         }
 
-        // 3. 🚨 FEE LEDGER MODULE (FLEXIBLE MATCHING + LOGS)
+        // 3. 🚨 FEE LEDGER MODULE
         else if (normalizedModule === 'fee ledger' || normalizedModule.includes('fee')) {
             console.log("✅ FEE LEDGER BLOCK DETECTED");
-            
             const ledgerId = request.payload?.ledgerId || request.payload?._id || request.payload?.oldData?._id;
             entityId = ledgerId;
             
-            console.log("Ledger ID:", ledgerId);
-
             if (!ledgerId) {
                 return res.status(400).json({ success: false, message: "Ledger id is missing." });
             }
@@ -213,21 +248,13 @@ export const verifyAndExecuteApproval = async (req, res) => {
             }
 
             if (request.actionType === 'UPDATE') {
-                // Agar array comparison fail ho, toh backup rawData use karein
                 const updateData = Object.keys(cleanedFields).length > 0 ? cleanedFields : rawData;
-                
                 const updatedDoc = await StudentFeeInstallment.findByIdAndUpdate(
                     ledgerId, 
                     { $set: updateData },
                     { new: true }
                 );
-
-                if (updatedDoc) {
-                    console.log("🚀 SUCCESS: DB UPDATED FOR FEE LEDGER");
-                    executionMessage = "Fee Ledger updated successfully.";
-                } else {
-                    console.error("❌ DB UPDATE FAILED: Result was null");
-                }
+                if (updatedDoc) executionMessage = "Fee Ledger updated successfully.";
             }
         }
 
@@ -251,7 +278,7 @@ export const verifyAndExecuteApproval = async (req, res) => {
         request.approvalOTP = undefined;
         request.otpExpires = undefined;
         await request.save();
-        console.log("Approval status set to APPROVED.");
+        console.log("✅ Execution and Approval complete.");
 
         // Audit Logging
         await createAuditLog({
@@ -286,7 +313,7 @@ export const getAllApprovals = async (req, res) => {
 
         const approvals = await Approval.find()
             .populate('requestedBy', 'name email')
-            .populate('targetStudents', 'full_name')
+            .populate('targetStudents', 'full_name') // populate 'full_name' for display
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(parseInt(limit));
