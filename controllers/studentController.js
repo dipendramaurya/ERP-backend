@@ -182,7 +182,7 @@ export const getStudentById = async (req, res) => {
   }
 };
 
-// 🔹 UPDATE STUDENT (Audit Log Lagaya Hai)
+// 🔹 UPDATE STUDENT ()
 export const updateStudent = async (req, res) => {
   try {
     const student = await Student.findByIdAndUpdate(req.params.id, req.body, {

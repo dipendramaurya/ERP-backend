@@ -204,7 +204,7 @@ export const createPayment = async (req, res) => {
             content: `
               <div style="font-family: Arial, sans-serif; max-width: 600px; padding: 20px; border: 1px solid #eee;">
                 <h2 style="color: #2ecc71;">Payment Successful!</h2>
-                <p>Dear ${studentName},</p>
+                <p>Dear ${studentName},</p>3
                 <p>Thank you for your payment of <b>₹${amount}</b>. Your official receipt is attached below.</p>
                 <hr/>
                 <p style="font-size: 11px; color: #888;">LAL BAHADUR SHASTRI INSTITUTE OF MANAGEMENT & DEVELOPMENT STUDIES</p>

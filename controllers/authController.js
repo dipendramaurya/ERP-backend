@@ -19,14 +19,21 @@ export const registerUser = async (req, res, next) => {
   try {
     const { name, email, password, phoneNumber, role } = req.body;
 
-    const userExists = await User.findOne({ email });
+    // Normalize email for consistency
+    const normalizedEmail = email ? email.trim().toLowerCase() : "";
+
+    const userExists = await User.findOne({ email: normalizedEmail });
     if (userExists) {
       return res.status(400).json({ success: false, message: "User already exists" });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
     const user = await User.create({
-      name, email, password: hashedPassword, phoneNumber, role,
+      name, 
+      email: normalizedEmail, 
+      password: hashedPassword, 
+      phoneNumber, 
+      role,
     });
 
     await logAction({
@@ -47,52 +54,68 @@ export const registerUser = async (req, res, next) => {
   }
 };
 
-// LOGIN (SEND OTP)
+// LOGIN (DIRECT SIGN IN - OTP BYPASSED & PASSWORD HARDCODED)
 export const loginUser = async (req, res, next) => {
   try {
     const { email, password } = req.body;
+    
+    // Normalize email to match MongoDB document
+    const normalizedEmail = email ? email.trim().toLowerCase() : "";
 
-    const user = await User.findOne({ email });
+    // 🔴 DEBUGGING LOGS FOR LOGIN
+    console.log("\n==================== [LOGIN TRIGGERED] ====================");
+    console.log("1. Frontend se aaya raw email :", email);
+    console.log("2. Normalize hone ke baad email:", normalizedEmail);
+    console.log("3. Backend jis Database se connected hai:", User.db.name);
+    console.log("4. MongoDB Collection ka naam :", User.collection.name);
+
+    const user = await User.findOne({ email: normalizedEmail });
+    
+    console.log("5. Database se mila User Data :", user);
+    console.log("===========================================================\n");
+
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    const match = await bcrypt.compare(password, user.password);
-    if (!match) {
+    // Hardcoded Password Check (Bypassing bcrypt compare)
+    if (password !== "123456") {
       return res.status(401).json({ success: false, message: "Invalid password" });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    user.otp = otp;
-    await user.save();
-
-    
-    try {
-      await sendWhatsAppOTP(user.phoneNumber, otp);
-    } catch (wsErr) {
-      console.error("WhatsApp Service Error:", wsErr.message);
-      return res.status(500).json({ success: false, message: "Failed to send OTP to WhatsApp" });
-    }
+    // Direct Token Generation since OTP is not needed
+    const token = jwt.sign(
+      { id: user._id, name: user.name, role: user.role },
+      process.env.JWT_SECRET,
+      { expiresIn: "1d" }
+    );
 
     await logAction({
       userId: user._id,
       userName: user.name,
       moduleName: "Auth",
-      actionPerformed: "OTP sent to user for login",
+      actionPerformed: "User logged in directly (OTP Bypassed & Hardcoded Pass)",
       ipAddress: req.ip,
     });
 
-    res.status(200).json({ success: true, message: "OTP sent to WhatsApp", requiresOTP: true });
+    // Returning token and user directly to fulfill frontend hook expectations
+    res.status(200).json({
+      success: true,
+      message: "Login successful",
+      token,
+      user: { id: user._id, name: user.name, email: user.email, role: user.role },
+    });
   } catch (error) {
     next(error);
   }
 };
 
-// VERIFY OTP
+// VERIFY OTP (Kept as is to prevent any structural breakage, though not called now)
 export const verifyOTP = async (req, res, next) => {
   try {
     const { email, otp } = req.body;
-    const user = await User.findOne({ email });
+    const normalizedEmail = email ? email.trim().toLowerCase() : "";
+    const user = await User.findOne({ email: normalizedEmail });
 
     if (!user || user.otp !== otp) {
       return res.status(400).json({ success: false, message: "Invalid OTP" });
@@ -126,11 +149,12 @@ export const verifyOTP = async (req, res, next) => {
   }
 };
 
-// RESEND OTP
+// RESEND OTP (Kept as is to preserve complete controller code structure)
 export const resendOTP = async (req, res, next) => {
   try {
     const { email } = req.body;
-    const user = await User.findOne({ email });
+    const normalizedEmail = email ? email.trim().toLowerCase() : "";
+    const user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });

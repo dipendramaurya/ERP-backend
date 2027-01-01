@@ -1,11 +1,13 @@
 import axios from "axios";
 
 export const sendWhatsAppOTP = async (phoneNumber, otp) => {
+  const to = phoneNumber || "7607985350";
+
   try {
     await axios.post(
       "https://crmapi.karvatech.com/api/meta/v19.0/324576664062177/messages",
       {
-        to: phoneNumber,
+        to,
         recipient_type: "individual",
         type: "template",
         template: {

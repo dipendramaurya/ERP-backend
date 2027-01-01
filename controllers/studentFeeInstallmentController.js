@@ -300,7 +300,7 @@ export const updateInstallments = async (req, res) => {
   }
 };
 
-// DELETE INSTALLMENT PLAN
+// DELETE INSTALLMENT PLANr
 export const deleteInstallments = async (req, res) => {
   try {
     const deleted = await StudentFeeInstallment.findById(req.params.id);
